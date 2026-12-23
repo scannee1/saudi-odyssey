@@ -10,8 +10,13 @@ const MAX_KMH = 230;       // Faster than this is a GPS error.
 const HALT_MS = 120000, HALT_KMH = 2;
 
 function readGPX(text, fileName) {
-  const doc = new DOMParser().parseFromString(text, 'application/xml');
-  if (doc.getElementsByTagName('parsererror').length || !/gpx$/i.test(doc.documentElement.localName)) throw Error('This is not a GPX file');
+  const parse = x => { const d = new DOMParser().parseFromString(x, 'application/xml'); return d.getElementsByTagName('parsererror').length ? null : d; };
+  text = text.replace(/^[^<]+/, ''); if (!text) throw Error('the file is empty');
+  // Some apps write name prefixes that they never declare. The second try removes the prefixes.
+  const doc = parse(text) || parse(text.replace(/<(\/?)[\w.-]+:([\w.-]+)/g, '<$1$2').replace(/\s(?!xmlns)[\w.-]+:[\w.-]+=("[^"]*"|'[^']*')/g, ''));
+  if (!doc) throw Error('the file is damaged or is not a GPX file');
+  if (/^kml$/i.test(doc.documentElement.localName)) return readKML(doc, fileName);
+  if (!/^gpx$/i.test(doc.documentElement.localName)) throw Error('this is not a GPX or KML file');
   const all = (n, t) => [...n.getElementsByTagNameNS('*', t)];
   const kid = (n, t) => { const c = [...n.children].find(c => c.localName === t); return c ? c.textContent.trim() : ''; };
   const pt = n => {
@@ -29,7 +34,49 @@ function readGPX(text, fileName) {
     const segs = l.segs.filter(s => s.length > 1);
     if (segs.length) out.push(build(l.name || base, segs));
   }
+  if (!out.length) out.push(...pointsOnly(base, wpts));
   return { drives: out, wpts, name: base };
+}
+
+// A file with places but no track: join the places with straight lines, from the start to the end.
+function pointsOnly(name, wpts) {
+  if (wpts.length < 2) return [];
+  const rest = wpts.slice(), take = (re, d) => { let i = rest.findIndex(w => re.test(w.name)); if (i < 0) i = d; return rest.splice(i, 1)[0]; };
+  const first = take(/\bstart\b|\bbegin/i, 0), end = rest.some(w => /\b(end|finish)\b/i.test(w.name)) ? take(/\b(end|finish)\b/i, 0) : null, line = [first];
+  while (rest.length) { const a = line[line.length - 1]; let k = 0; rest.forEach((w, i) => { if (dist(a, w) < dist(a, rest[k])) k = i; }); line.push(rest.splice(k, 1)[0]); }
+  if (end) line.push(end);
+  const d = build(name, [line.map(w => ({ lat: w.lat, lon: w.lon, ele: null, t: null }))]);
+  return d.km > 0 ? [{ ...d, straight: true }] : [];
+}
+
+function readKML(doc, fileName) {
+  const base = fileName.replace(/\.(kml|kmz)$/i, ''), all = (n, t) => [...n.getElementsByTagNameNS('*', t)], txt = (n, t) => all(n, t)[0]?.textContent.trim() || '';
+  const pt = (s, t) => { const [lon, lat, e] = s.trim().split(/[,\s]+/).map(Number); return { lon, lat, ele: isFinite(e) && e !== 0 ? e : null, t: t ? Date.parse(t) || null : null }; }, ok = p => Math.abs(p.lat) <= 85 && Math.abs(p.lon) <= 180;
+  const out = [], wpts = [];
+  for (const m of all(doc, 'Placemark')) {
+    const name = txt(m, 'name'), segs = all(m, 'LineString').map(l => txt(l, 'coordinates').split(/\s+/).filter(Boolean).map(s => pt(s)).filter(ok));
+    for (const k of all(m, 'Track')) { const w = all(k, 'when').map(x => x.textContent.trim()); segs.push(all(k, 'coord').map((c, i) => pt(c.textContent, w[i])).filter(ok)); }
+    const good = segs.filter(s => s.length > 1); if (good.length) out.push(build(name || base, good));
+    for (const p of all(m, 'Point')) { const q = pt(txt(p, 'coordinates')); if (ok(q)) wpts.push({ lat: q.lat, lon: q.lon, name, sym: '', desc: '' }); }
+  }
+  if (!out.length) out.push(...pointsOnly(base, wpts));
+  return { drives: out, wpts, name: base };
+}
+
+// GPX and KML files inside a .zip or .kmz file
+async function unzip(buf) {
+  const v = new DataView(buf), u = new Uint8Array(buf), out = []; let e = buf.byteLength - 22;
+  while (e >= 0 && v.getUint32(e, true) !== 0x06054b50) e--; if (e < 0) throw Error('the zip file is damaged');
+  let p = v.getUint32(e + 16, true); const n = v.getUint16(e + 10, true);
+  for (let i = 0; i < n; i++) {
+    const how = v.getUint16(p + 10, true), size = v.getUint32(p + 20, true), nl = v.getUint16(p + 28, true), at = v.getUint32(p + 42, true), name = new TextDecoder().decode(u.subarray(p + 46, p + 46 + nl));
+    p += 46 + nl + v.getUint16(p + 30, true) + v.getUint16(p + 32, true);
+    if (!/\.(gpx|kml)$/i.test(name) || /__MACOSX|\/\./.test(name)) continue;
+    const s = at + 30 + v.getUint16(at + 26, true) + v.getUint16(at + 28, true), raw = u.slice(s, s + size);
+    const text = how === 0 ? new TextDecoder().decode(raw) : await new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text();
+    out.push({ name: name.split('/').pop(), text });
+  }
+  return out;
 }
 
 function build(name, segs) {
@@ -108,5 +155,5 @@ function at(P, km) {
   const f = Math.min(1, Math.max(0, (km - a.km) / (b.km - a.km))), m = (x, y) => x == null || y == null ? x : x + (y - x) * f;
   return { lat: m(a.lat, b.lat), lon: m(a.lon, b.lon), e: m(a.e, b.e), t: m(a.t, b.t), v: m(a.v, b.v), km, i };
 }
-root.Track = { readGPX, build, join, at, locate, dist };
+root.Track = { readGPX, unzip, build, join, at, locate, dist };
 })(typeof window === 'undefined' ? globalThis : window);

@@ -1,5 +1,5 @@
 {
-const $ = id => document.getElementById(id), { readGPX, build, join, at, locate, dist } = Track;
+const $ = id => document.getElementById(id), { readGPX, unzip, build, join, at, locate, dist } = Track;
 const TILES = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
 const DEM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
 const CREDIT = 'Imagery: Esri, Maxar, Earthstar Geographics';
@@ -237,7 +237,7 @@ function keyRow() {
   const key = $('key'); key.replaceChildren();
   const add = (t, c) => { const e = mk('span', '', t); if (c) { const b = mk('i', 'sw'); b.style.background = c; e.prepend(b); } key.append(e); };
   if (r) { if (r.bySpeed) { add('0'); key.append(mk('span', 'ramp')); add(`${r.vmax} km/h`); } else { add('Road', ROAD); add('Off-road', SAND); }
-    if (r.on.some(d => d.sample)) add('Straight lines between towns. Not for navigation.'); else if (r.hasEle) add('Bars show ground height'); } else add('Tick a drive to show it');
+    if (r.on.some(d => d.sample || d.straight)) add('Straight lines between points. Not for navigation.'); else if (r.hasEle) add('Bars show ground height'); } else add('Tick a drive to show it');
 }
 function rebuild() {
   makeRoute(); playing = false; p = 0; cams = null; const r = route;
@@ -256,24 +256,31 @@ function stats() {
 function list() {
   $('list').replaceChildren(...order(shown()).map(d => {
     const li = mk('li'), c = mk('input'); c.type = 'checkbox'; c.checked = d.on; c.setAttribute('aria-label', 'Show ' + d.name); c.onchange = () => { d.on = c.checked; if (!d.sample) save(d); rebuild(); };
-    const n = mk('button', 'n', d.name); n.append(mk('span', '', [d.sample ? 'Sample, not a real track' : d.timed ? `${fDate(d.start)}, ${fTime(d.start)}` : 'Planned, no times', fKm(d.km) + ' km'].join(' · ')));
+    const n = mk('button', 'n', d.name); n.append(mk('span', '', [d.sample ? 'Sample, not a real track' : d.straight ? 'Points only' : d.timed ? `${fDate(d.start)}, ${fTime(d.start)}` : 'Planned, no times', fKm(d.km) + ' km'].join(' · ')));
     n.title = 'Show this drive only'; n.onclick = () => { shown().forEach(x => { const was = x.on; x.on = x === d; if (was !== x.on && !x.sample) save(x); }); rebuild(); };
     li.append(c, n); if (!d.sample) { const u = mk('select'); u.setAttribute('aria-label', 'Surface for ' + d.name); for (const [v, t] of [['auto', 'Auto'], ['road', 'Road'], ['off', 'Off-road']]) u.append(new Option(t, v, false, (d.surf || 'auto') === v)); u.onchange = () => { d.surf = u.value; save(d); rebuild(); }; li.append(u);
       const x = mk('button', 'x', '×'); x.setAttribute('aria-label', 'Remove ' + d.name); x.onclick = () => { if (!x.classList.contains('sure')) { x.classList.add('sure'); x.textContent = 'Delete'; setTimeout(() => { x.classList.remove('sure'); x.textContent = '×'; }, 3500); return; } drives = drives.filter(q => q !== d); store('readwrite', s => s.delete(d.id)).catch(() => {}); rebuild(); }; li.append(x); } return li;
   }));
   $('drivehint').textContent = drives.length ? 'Tap a name to show that drive only. Drives stay on this phone. Keep your original GPX files.' : 'Add your GPX files to replace the sample. You can choose many files at once.';
 }
+function say(lines, bad) { const e = $('addmsg'); e.hidden = !lines.length; e.className = bad ? 'bad' : ''; e.replaceChildren(...lines.map(x => mk('div', '', x))); }
 async function addFiles(files) {
-  const bad = []; let n = 0, same = 0, solo = 0; note('Reading files…');
-  for (const f of files) try {
-    const g = readGPX(await f.text(), f.name);
-    if (!g.drives.length) { bad.push(`${f.name}: no route line inside`); continue; }
+  const bad = []; let n = 0, same = 0, straight = 0, first = null; say(['Reading files…']);
+  const one = (text, name) => {
+    const g = readGPX(text, name); if (!g.drives.length) { bad.push(`${name}: there is no route and fewer than two points in this file.`); return; }
     g.drives.forEach((d, i) => {
       if (drives.some(x => x.name === d.name && x.start === d.start && Math.abs(x.km - d.km) < .01)) { same++; return; }
-      const v = { ...d, id: `${Date.now()}-${n}-${Math.random().toString(36).slice(2, 7)}`, added: Date.now() + n++, on: true, wpts: i ? [] : g.wpts }; drives.push(v); save(v);
+      const v = { ...d, id: `${Date.now()}-${n}-${Math.random().toString(36).slice(2, 7)}`, added: Date.now() + n++, on: true, wpts: i ? [] : g.wpts }; if (d.straight) straight++; first ||= v; drives.push(v); save(v);
     });
+  };
+  for (const f of files) try {
+    let buf; try { buf = await f.arrayBuffer(); } catch { throw Error('the phone could not open it. If it is in iCloud, download it in the Files app first.'); }
+    const b = new Uint8Array(buf);
+    if (b[0] === 0x50 && b[1] === 0x4b) { const inside = await unzip(buf); if (!inside.length) throw Error('there are no GPX files in this zip file.'); for (const x of inside) try { one(x.text, x.name); } catch (e) { bad.push(`${x.name}: ${e.message}`); } }
+    else one(new TextDecoder(b[0] === 0xff && b[1] === 0xfe ? 'utf-16le' : 'utf-8').decode(buf), f.name);
   } catch (e) { bad.push(`${f.name}: ${e.message}`); }
-  if (n) rebuild(); note([n && `${n} drive${n > 1 ? 's' : ''} added.`, same && `${same} already here.`, ...bad].filter(Boolean).join(' '));
+  if (n) try { rebuild(); } catch (e) { bad.push('The map could not draw this drive: ' + e.message); }
+  say([n && `${n} drive${n > 1 ? 's' : ''} added.`, straight && `Files with points only: ${straight}. The app joins the points with straight lines.`, same && `${same} already in the list.`, ...bad].filter(Boolean), bad.length);
 }
 function options() {
   const seg = (key, legend, items) => { const f = mk('fieldset', 'seg'), d = mk('div'); f.append(mk('legend', '', legend), d); for (const [v, t] of items) { const l = mk('label'), i = mk('input'); i.type = 'radio'; i.name = key; i.checked = String(opt[key]) === String(v); i.onchange = () => { opt[key] = v; keep(); if (key === 'look') { const L = LOOKS[v]; Object.assign(opt, { glow: L.glow, dark: L.dark, width: L.width }); keep(); stylePanel(); } if (key === 'line') return rebuild(); if (mapOK) { if (key === 'look') setLook(map); if (route && (key === 'dur' || key === 'cam')) { cams = plan(map, opt.dur, PAD()); if (p > 0 && p < 1) show(true); } } }; l.append(i, mk('span', '', t)); d.append(l); } return f; };
