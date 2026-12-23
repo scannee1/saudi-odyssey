@@ -24,7 +24,7 @@ const tilted = () => opt.cam === 'flight' || opt.cam === 'follow';
 const DUR = () => { if (opt.dur !== 'auto') return +opt.dur; const o = route.off.at(-1); return Math.round(clamp(8 + (route.km - o) / 60 + o / 20 + route.cards.length * 1.6, 20, 120)); };
 const saved = read(); if (!(saved.v >= 3)) for (const k of ['cam', 'look', 'line', ...Object.keys(STYLE)]) delete saved[k]; // version 3 starts everyone on the new style
 if (saved.v < 4) for (const k of ['cam', 'dur', 'steady', 'zoom']) delete saved[k]; // version 4 starts everyone on the flat, slow camera
-const opt = Object.assign({ title: 'Saudi Odyssey', cam: 'above', look: 'dusk', shape: 'reel', dur: 'auto', d3: true, line: 'surface', zoom: 0, steady: false }, STYLE, saved, { v: 4 }); if (!Array.isArray(opt.hide)) opt.hide = [];
+const opt = Object.assign({ title: 'Saudi Odyssey', cam: 'above', look: 'dusk', shape: 'reel', dur: 'auto', d3: true, line: 'surface', quality: 'full', zoom: 0, steady: false }, STYLE, saved, { v: 4 }); if (!Array.isArray(opt.hide)) opt.hide = [];
 if (!LOOKS[opt.look]) opt.look = 'dusk'; ROAD = opt.road; SAND = opt.sand;
 function read() { try { return JSON.parse(localStorage.odyssey || '{}'); } catch { return {}; } }
 function keep() { try { localStorage.odyssey = JSON.stringify(opt); } catch {} }
@@ -86,6 +86,7 @@ const KINDS = [['camp', /camp|night|sleep|bivouac|tent|overnight|glamp/i], ['fla
 const kindOf = w => (KINDS.find(([, x]) => x.test(w.sym || '')) || KINDS.find(([, x]) => x.test(w.name)) || ['pin'])[0];
 const PACE = 3.5; // an off-road kilometre gets this much more screen time than a road kilometre
 const dayOf = t => Math.floor((t + 108e5) / 864e5); // Saudi calendar day
+let routes = 0;
 function makeRoute() {
   const on = order(shown().filter(d => d.on)); if (!on.length) { route = null; return; }
   on.forEach(cleanHeight); on.forEach(surface); const { P, km } = join(on), timed = on.every(d => d.timed), hasEle = on.every(d => d.hasEle);
@@ -114,7 +115,7 @@ function makeRoute() {
     cards.push({ km: q.km, name: `Night ${dayOf(q.t) - dayOf(first) + 1}`, sub: near ? near.name : q.c, kind: 'camp', lon: q.lon, lat: q.lat });
   }
   cards.sort((a, b) => a.km - b.km);
-  route = { bySpeed, off, first, cards, loose, P, km, timed, hasEle, vmax, feats, on, lines: lines.filter(l => l.length > 1),
+  route = { id: ++routes, bySpeed, off, first, cards, loose, P, km, timed, hasEle, vmax, feats, on, lines: lines.filter(l => l.length > 1),
     box: [[Math.min(...lo), Math.min(...la)], [Math.max(...lo), Math.max(...la)]] }; timing(DUR());
 }
 function timing(dur) { // flow: relative speed along the route. clock: share of the time used at each point.
@@ -179,10 +180,10 @@ function lockTiles(map, L, k) { // k = 2 loads images at double detail for the f
   map.addSource('lock', { type: 'raster', tiles: [TILES], tileSize: 256 / k, minzoom: L, maxzoom: L }); map.addLayer({ id: 'lock', type: 'raster', source: 'lock', paint: { 'raster-fade-duration': 0, 'raster-opacity': ['interpolate', ['linear'], ['zoom'], L - k - .5, 0, L - k - .2, 1] } }, 'tint'); setLook(map);
 }
 let ahead = 0;
-function loadAhead(c, from) { // ask for the next map images before the route reaches them
+function loadAhead(c, from, lanes = 5) { // ask for the next map images before the route reaches them
   const id = ++ahead, L = c.L, seen = new Set(), list = []; if (L == null) return; const n = 2 ** L;
   for (let i = Math.floor(from * N); i <= N && list.length < 600; i += 2) { const x = Math.floor((c.lon[i] + 180) / 360 * n), a = c.la[i] * Math.PI / 180, y = Math.floor((1 - Math.log(Math.tan(a) + 1 / Math.cos(a)) / Math.PI) / 2 * n); for (let u = -c.k; u <= c.k; u++) for (let v = -2 * c.k; v <= 2 * c.k; v++) { const k = `${y + v}/${x + u}`; if (!seen.has(k)) { seen.add(k); list.push(k); } } }
-  const next = async () => { while (list.length && id === ahead) { try { await (await fetch(TILES.replace('{z}', L).replace('{y}/{x}', list.shift()))).arrayBuffer(); } catch { return; } } }; for (let i = 0; i < 5; i++) next();
+  const next = async () => { while (list.length && id === ahead) { try { await (await fetch(TILES.replace('{z}', L).replace('{y}/{x}', list.shift()))).arrayBuffer(); } catch { return; } } }; for (let i = 0; i < lanes; i++) next();
 }
 function setLook(map) {
   const L = LOOKS[opt.look], g = opt.glow > 0, w = +opt.width; for (const id of map.getLayer('lock') ? ['sat', 'lock'] : ['sat']) { for (const k in L.paint) map.setPaintProperty(id, k, L.paint[k]); map.setPaintProperty(id, 'raster-brightness-max', 1 - .8 * opt.dark / 100); }
@@ -330,13 +331,13 @@ function zoomBox() {
 $('zoomOut').onclick = () => setZoom(opt.zoom - .5); $('zoomIn').onclick = () => setZoom(opt.zoom + .5);
 function options() {
   const seg = (key, legend, items) => { const f = mk('fieldset', 'seg'), d = mk('div'); f.append(mk('legend', '', legend), d); for (const [v, t] of items) { const l = mk('label'), i = mk('input'); i.type = 'radio'; i.name = key; i.checked = String(opt[key]) === String(v); i.onchange = () => { opt[key] = v; keep(); if (key === 'look') { const L = LOOKS[v]; Object.assign(opt, { glow: L.glow, dark: L.dark, width: L.width }); keep(); stylePanel(); } if (key === 'line') return rebuild(); if (mapOK) { if (key === 'look') setLook(map); if (route && (key === 'dur' || key === 'cam' || key === 'steady')) { cams = plan(map, DUR(), PAD()); if (p > 0 && p < 1) show(true); } } }; l.append(i, mk('span', '', t)); d.append(l); } return f; };
-  $('opts').append(seg('cam', 'Camera', Object.entries(CAMS)), zoomBox(), seg('steady', 'Zoom during the drive', [[false, 'Closer off-road'], [true, 'Always the same']]), seg('look', 'Look', Object.entries(LOOKS).map(([k, v]) => [k, v.label])), seg('line', 'Line colour', [['surface', 'Road and off-road'], ['speed', 'Speed']]), seg('dur', 'Length', [['auto', 'Automatic'], [15, '15 s'], [30, '30 s'], [60, '60 s'], [90, '90 s'], [120, '120 s']]), seg('shape', 'Shape', Object.entries(SHAPES).map(([k, v]) => [k, v[0]])));
+  $('opts').append(seg('cam', 'Camera', Object.entries(CAMS)), zoomBox(), seg('steady', 'Zoom during the drive', [[false, 'Closer off-road'], [true, 'Always the same']]), seg('look', 'Look', Object.entries(LOOKS).map(([k, v]) => [k, v.label])), seg('line', 'Line colour', [['surface', 'Road and off-road'], ['speed', 'Speed']]), seg('dur', 'Length', [['auto', 'Automatic'], [15, '15 s'], [30, '30 s'], [60, '60 s'], [90, '90 s'], [120, '120 s']]), seg('quality', 'Quality', [['full', 'Full, 1080p'], ['quick', 'Quick, 720p']]), seg('shape', 'Shape', Object.entries(SHAPES).map(([k, v]) => [k, v[0]])));
 }
 const smallFonts = () => { const [a, b] = SMALLS[opt.small] || SMALLS.tech; return [`500 30px "${a}"`, `600 30px "${b}"`, '400 20px Saira']; };
 let applied = '';
 function applyStyle(colours) {
   const [f, w, k] = fontOf(), st = document.documentElement.style; st.setProperty('--num', `"${f}"`); st.setProperty('--numw', w); st.setProperty('--ts', opt.size / 100 * k); st.setProperty('--ls', opt.size / 100); st.setProperty('--text', opt.text); st.setProperty('--road', opt.road);
-  Promise.all(smallFonts().map(x => document.fonts.load(x))).then(hud).catch(() => {});
+  Promise.all(smallFonts().map(x => document.fonts.load(x))).then(() => { forgetLayers(); hud(); }).catch(() => {});
   document.fonts.load(`${w} 40px "${f}"`).then(() => { if (applied !== f) { applied = f; if (mapOK) fill(map); show(false); } }).catch(() => {});
   ROAD = opt.road; SAND = opt.sand; if (colours && route) { makeRoute(); keyRow(); if (mapOK) fill(map); } if (mapOK) setLook(map); show(false);
 }
@@ -365,10 +366,19 @@ $('file').onchange = e => { const f = [...e.target.files]; e.target.value = ''; 
 $('title').value = opt.title; $('title').oninput = e => { opt.title = e.target.value; keep(); hud(); }; $('title').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
 $('threeD').onclick = () => { opt.d3 = !opt.d3; keep(); $('threeD').setAttribute('aria-pressed', opt.d3); if (mapOK) { setTerrain(map); show(false); } }; $('threeD').setAttribute('aria-pressed', opt.d3);
 addEventListener('dragover', e => e.preventDefault()); addEventListener('drop', e => { e.preventDefault(); if (e.dataTransfer.files.length) addFiles([...e.dataTransfer.files]); });
-const ro = new ResizeObserver(() => { if (mapOK && route) cams = plan(map, DUR(), PAD()); chart(); hud(); }); ro.observe($('chart')); document.fonts.ready.then(() => show(false)); ro.observe($('stage'));
+const ro = new ResizeObserver(() => { if (mapOK && route) cams = plan(map, DUR(), PAD()); chart(); hud(); }); ro.observe($('chart')); document.fonts.ready.then(() => { forgetLayers(); show(false); }); ro.observe($('stage'));
 
 // ---------- video ----------
 let job = null;
+const widths = new Map(), layers = new Map();
+function letter(g, ch, f, wt) { const k = wt + f + ch; let w = widths.get(k); if (w == null) { g.font = `${wt} 200px ${f}`; w = g.measureText(ch).width / 200; widths.set(k, w); } return w; }
+// Draws a part that does not change once, and reuses it. Each kind keeps one copy for each size.
+function layer(g, kind, key, x, y, w, h, paint) {
+  const D = g.getTransform().a, id = kind + g.canvas.width; let c = layers.get(id);
+  if (!c || c.key !== key) { const e = mk('canvas'); e.width = Math.max(1, Math.ceil(w * D)); e.height = Math.max(1, Math.ceil(h * D)); const a = e.getContext('2d'); a.scale(D, D); a.translate(-x, -y); paint(a); c = { key, e }; layers.set(id, c); if (layers.size > 24) layers.delete(layers.keys().next().value); }
+  g.drawImage(c.e, x, y, c.e.width / D, c.e.height / D);
+}
+const forgetLayers = () => { widths.clear(); layers.clear(); };
 // One drawing for the live map and the video, so that both look the same.
 function overlay(g, W, H, q, fade, live) { // fade 0 = driving, 1 = the whole route
   const r = route, tall = H > W, u = live ? clamp(W / 930, .42, .62) : Math.min(W, H) / 1080, m = (live ? 34 : 60) * u, v = opt.size / 100 * u, [ff, FW, fk] = fontOf(), F = `"${ff}","Arial Narrow",sans-serif`, [t1, t2] = SMALLS[opt.small] || SMALLS.tech, T1 = `"${t1}",Saira,sans-serif`, T2 = `"${t2}",Saira,sans-serif`, C = opt.text, dim = '#d8d1c2a8', layout = LAYOUTS[opt.layout] ? opt.layout : 'a';
@@ -376,13 +386,13 @@ function overlay(g, W, H, q, fade, live) { // fade 0 = driving, 1 = the whole ro
   // side: 0 = left, 1 = right, 2 = centre
   const big = (s, x, y, size, w, c, side = 0) => { s = String(s).toUpperCase(); size *= fk; g.font = `${FW} ${size}px ${F}`; const k = g.measureText(s).width; if (k > w) g.font = `${FW} ${size * w / k}px ${F}`; g.textAlign = ['left', 'right', 'center'][side]; g.fillStyle = c; g.fillText(s, x, y); return Math.min(k, w); };
   const bigW = (s, size) => { g.font = `${FW} ${size * fk}px ${F}`; return g.measureText(String(s).toUpperCase()).width; };
-  const wide = (s, size, gap, f, wt) => { g.font = `${wt} ${size}px ${f}`; return [...s].reduce((a, ch) => a + g.measureText(ch).width + size * gap, -size * gap); };
-  const small = (s, x, y, size, c, { side = 0, gap = .14, w = inner * .5, f = T1, wt = 500 } = {}) => { s = String(s).toUpperCase(); let k = wide(s, size, gap, f, wt); if (k > w) { size *= w / k; k = wide(s, size, gap, f, wt); } g.textAlign = 'left'; g.fillStyle = c; let z = side === 1 ? x - k : side === 2 ? x - k / 2 : x; for (const ch of s) { g.fillText(ch, z, y); z += g.measureText(ch).width + size * gap; } return k; };
+  const wide = (s, size, gap, f, wt) => [...s].reduce((a, ch) => a + (letter(g, ch, f, wt) + gap) * size, -size * gap);
+  const small = (s, x, y, size, c, { side = 0, gap = .14, w = inner * .5, f = T1, wt = 500 } = {}) => { s = String(s).toUpperCase(); let k = wide(s, size, gap, f, wt); if (k > w) { size *= w / k; k = wide(s, size, gap, f, wt); } g.textAlign = 'left'; g.fillStyle = c; let z = side === 1 ? x - k : side === 2 ? x - k / 2 : x; const ws = [...s].map(ch => letter(g, ch, f, wt)); g.font = `${wt} ${size}px ${f}`; [...s].forEach((ch, i) => { if (ch !== ' ') g.fillText(ch, z, y); z += (ws[i] + gap) * size; }); return k; };
   const ticks = (x, y, w, z, c) => { const l = 15 * u; g.strokeStyle = c; g.lineWidth = 2.2 * u; g.beginPath(); for (const [a, b, i, j] of [[x, y, 1, 1], [x + w, y, -1, 1], [x, y + z, 1, -1], [x + w, y + z, -1, -1]]) { g.moveTo(a + l * i, b); g.lineTo(a, b); g.lineTo(a, b + l * j); } g.stroke(); };
-  const shade = (y0, y1, a, b) => { const s = g.createLinearGradient(0, y0, 0, y1); s.addColorStop(0, a); s.addColorStop(1, b); g.fillStyle = s; g.fillRect(0, Math.min(y0, y1), W, Math.abs(y1 - y0)); };
+  const shade = (g, y0, y1, a, b) => { const s = g.createLinearGradient(0, y0, 0, y1); s.addColorStop(0, a); s.addColorStop(1, b); g.fillStyle = s; g.fillRect(0, Math.min(y0, y1), W, Math.abs(y1 - y0)); };
   g.textBaseline = 'alphabetic'; g.globalAlpha = 1; g.shadowBlur = 0;
-  const s = g.createRadialGradient(W / 2, H / 2, Math.min(W, H) * .35, W / 2, H / 2, Math.hypot(W, H) * .56); s.addColorStop(0, '#0000'); s.addColorStop(1, '#0a0803a0'); g.fillStyle = s; g.fillRect(0, 0, W, H);
-  shade(0, top + 230 * v, '#0c0a05b8', '#0c0a0500'); if (layout !== 'a') shade(H, base - 420 * u, '#0c0a05e0', '#0c0a0500');
+  layer(g, 'shade', [W, H, layout, v].join(), 0, 0, W, H, a => { const s = a.createRadialGradient(W / 2, H / 2, Math.min(W, H) * .35, W / 2, H / 2, Math.hypot(W, H) * .56); s.addColorStop(0, '#0000'); s.addColorStop(1, '#0a0803a0'); a.fillStyle = s; a.fillRect(0, 0, W, H);
+    shade(a, 0, top + 230 * v, '#0c0a05b8', '#0c0a0500'); if (layout !== 'a') shade(a, H, base - 420 * u, '#0c0a05e0', '#0c0a0500'); });
   if (fade && !live) { g.globalAlpha = .3 * fade; g.fillStyle = '#0c0a05'; g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
   let share = 0; for (let i = -3; i <= 3; i++) if (r.P[locate(r.P, clamp(h.km + i * r.km / DUR() * .12, 0, r.km))].o) share++; share /= 7;
   const drive = 1 - fade, cells = fade > .5 ? totals() : figures(h), n = cells.length, k = q < 1 ? card(h) : null, ka = k ? smooth(0, .1, k.life) * (1 - smooth(.86, 1, k.life)) : 0, sub = k ? k.sub.length > 34 ? k.sub.slice(0, 33) + '…' : k.sub : '', ca = fade > 0 && fade < 1 ? Math.abs(fade - .5) * 2 : 1;
@@ -390,9 +400,10 @@ function overlay(g, W, H, q, fade, live) { // fade 0 = driving, 1 = the whole ro
   const profile = (x, y, w, z, { line, dash } = {}) => { // height, filled as far as the pin
     let ty = y + z / 2;
     if (r.hasEle) { const Q = r.prof2 ||= Array.from({ length: 240 }, (_, i) => at(r.P, r.km * i / 239)), es = Q.map(x => x.e), lo = Math.min(...es), hi = Math.max(...es, lo + 20), Y = e => y + z * (1 - .1 - .9 * (e - lo) / (hi - lo)); ty = Y(h.e);
-      const trace = shut => { g.beginPath(); if (shut) g.moveTo(x, y + z); Q.forEach((p, i) => g[i || shut ? 'lineTo' : 'moveTo'](x + w * i / 239, Y(p.e))); if (shut) g.lineTo(x + w, y + z); }, part = (a, b, fn) => { g.save(); g.beginPath(); g.rect(x + w * a, y - 6 * u, w * (b - a), z + 6 * u); g.clip(); fn(); g.restore(); };
-      const fill = c => { trace(true); if (line) { const s = g.createLinearGradient(0, y, 0, y + z); s.addColorStop(0, c); s.addColorStop(1, c.slice(0, 7) + '10'); g.fillStyle = s; } else g.fillStyle = c; g.fill(); if (line) { trace(); g.lineWidth = 3 * u; g.strokeStyle = c.slice(0, 7); g.lineJoin = 'round'; g.stroke(); } };
-      part(0, q, () => fill(line ? ROAD + '70' : ROAD + 'b0')); part(q, 1, () => { g.globalAlpha *= line ? .45 : 1; fill(line ? '#ffffff30' : '#ffffff1f'); });
+      const paint = (g, c) => { const trace = shut => { g.beginPath(); if (shut) g.moveTo(x, y + z); Q.forEach((p, i) => g[i || shut ? 'lineTo' : 'moveTo'](x + w * i / 239, Y(p.e))); if (shut) g.lineTo(x + w, y + z); };
+        trace(true); if (line) { const s = g.createLinearGradient(0, y, 0, y + z); s.addColorStop(0, c); s.addColorStop(1, c.slice(0, 7) + '10'); g.fillStyle = s; } else g.fillStyle = c; g.fill(); if (line) { trace(); g.lineWidth = 3 * u; g.strokeStyle = c.slice(0, 7); g.lineJoin = 'round'; g.stroke(); } };
+      const part = (a, b, kind, c) => { g.save(); g.beginPath(); g.rect(x + w * a, y - 6 * u, w * (b - a), z + 6 * u); g.clip(); layer(g, kind, [r.id, x, y, w, z, c, u].join(), x, y - 6 * u, w, z + 6 * u, e => paint(e, c)); g.restore(); };
+      part(0, q, 'past', line ? ROAD + '70' : ROAD + 'b0'); const A = g.globalAlpha; if (line) g.globalAlpha = A * .45; part(q, 1, 'next', line ? '#ffffff30' : '#ffffff1f'); g.globalAlpha = A;
     } else { g.fillStyle = '#ffffff30'; g.fillRect(x, ty - 2.5 * u, w, 5 * u); g.fillStyle = ROAD; g.fillRect(x, ty - 2.5 * u, w * q, 5 * u); }
     if (dash) { g.strokeStyle = '#ffffff3a'; g.lineWidth = 1.2 * u; g.setLineDash([5 * u, 5 * u]); g.beginPath(); g.moveTo(x, y + z * .74); g.lineTo(x + w, y + z * .74); g.stroke(); g.setLineDash([]); }
     g.fillStyle = '#fff'; g.fillRect(x + w * q - 1.1 * u, y - 8 * u, 2.2 * u, z + 8 * u); g.beginPath(); g.arc(x + w * q, ty, 5 * u, 0, 7); g.fill();
@@ -429,39 +440,47 @@ function overlay(g, W, H, q, fade, live) { // fade 0 = driving, 1 = the whole ro
 }
 async function pick(W, H, fps) {
   if (!('VideoEncoder' in window)) return null;
-  for (const [codec, mux] of [['avc1.640028', 'avc'], ['avc1.4d0028', 'avc'], ['avc1.42e028', 'avc'], ['vp09.00.40.08', 'vp9']]) { const c = { codec, width: W, height: H, bitrate: 10e6, framerate: fps, ...(mux === 'avc' ? { avc: { format: 'avc' } } : {}) }; try { if ((await VideoEncoder.isConfigSupported(c)).supported) return [c, mux]; } catch {} } return null;
+  for (const [codec, mux] of [['avc1.640028', 'avc'], ['avc1.4d0028', 'avc'], ['avc1.42e028', 'avc'], ['vp09.00.40.08', 'vp9']]) { const c = { codec, width: W, height: H, bitrate: W * H > 1.2e6 ? 10e6 : 5e6, framerate: fps, ...(mux === 'avc' ? { avc: { format: 'avc' } } : {}) }; try { if ((await VideoEncoder.isConfigSupported(c)).supported) return [c, mux]; } catch {} } return null;
 }
 const settled = (m, ms) => new Promise(ok => { let done = 0; const end = () => { if (!done) { done = 1; clearTimeout(t); m.off('idle', end); ok(); } }, t = setTimeout(end, ms); m.on('idle', end); m.triggerRepaint(); });
+// Waits only for the map's own data, not for the next screen refresh.
+const until = (m, ok, ms) => ok() ? null : new Promise(done => { const end = () => { m.off('data', look); m.off('error', look); clearTimeout(t); done(); }, look = () => queueMicrotask(() => { if (ok()) end(); }), t = setTimeout(end, ms); m.on('data', look); m.on('error', look); });
+function prepare(m, q) { const pins = m._w; draw(m, q, null); m._next = { q, pins }; }
+async function shoot(m, q, cam) { // one finished map picture
+  if (m._next?.q !== q) prepare(m, q); const { pins } = m._next; m._next = null; await until(m, () => m.isSourceLoaded('live'), 1500); m.jumpTo(cam);
+  if (m._w !== pins) return settled(m, 3000); // a new badge appears: let the map place its label
+  m.redraw(); if (!m.areTilesLoaded()) { await until(m, () => m.areTilesLoaded(), 5000); m.redraw(); }
+}
 const visible = () => document.hidden ? new Promise(ok => document.addEventListener('visibilitychange', function f() { if (!document.hidden) { document.removeEventListener('visibilitychange', f); ok(); } })) : null;
 async function makeVideo() {
-  if (!route || job) return; playing = false; show(false); const me = job = { stop: false }, [, W, H] = SHAPES[opt.shape] || SHAPES.reel, fps = opt.testFps || 30, say = t => $('xmsg').textContent = t;
+  if (!route || job) return; playing = false; show(false); const me = job = { stop: false }, quick = opt.quality === 'quick', [W, H] = (SHAPES[opt.shape] || SHAPES.reel).slice(1).map(x => quick ? x * 2 / 3 : x), fps = opt.testFps || (quick ? 24 : 30), say = t => $('xmsg').textContent = t;
   $('export').hidden = false; $('share').hidden = true; $('xclose').textContent = 'Cancel'; $('xbar').hidden = false; $('xbar').value = 0; say('Loading the map…'); $('xclose').focus();
   const cv = mk('canvas'); cv.width = W; cv.height = H; $('view').replaceChildren(cv); const g = cv.getContext('2d', { alpha: false });
   let m2, enc, box, lock, url;
   try {
     const found = await pick(W, H, fps); if (!found) throw Error('This browser cannot make videos. Use Safari on iOS 16.4 or later, or Chrome.');
     const [conf, codec] = found; try { lock = await navigator.wakeLock?.request('screen'); } catch {}
-    await Promise.all([`${fontOf()[1]} 80px "${fontOf()[0]}"`, ...smallFonts()].map(f => document.fonts.load(f))).catch(() => {});
-    box = mk('div'); box.id = 'xmap'; const S = 2.5; box.style.width = W / S + 'px'; box.style.height = H / S + 'px'; document.body.append(box);
+    await Promise.all([`${fontOf()[1]} 80px "${fontOf()[0]}"`, ...smallFonts()].map(f => document.fonts.load(f))).catch(() => {}); forgetLayers();
+    box = mk('div'); box.id = 'xmap'; const S = quick ? 5 / 3 : 2.5; box.style.width = W / S + 'px'; box.style.height = H / S + 'px'; document.body.append(box);
     m2 = newMap(box, { interactive: false, preserveDrawingBuffer: true, pixelRatio: S, maxCanvasSize: [4096, 4096] }); await ready(m2); setLook(m2); setTerrain(m2); fill(m2);
     const c = plan(m2, DUR(), H > W ? { top: 210, bottom: 270, left: 44, right: 44 } : { top: 90, bottom: 90, left: 40, right: 40 });
-    draw(m2, 0, camera(c, 0, opt.cam)); await settled(m2, 15000);
+    loadAhead(c, 0, 10); draw(m2, 0, camera(c, 0, opt.cam)); await settled(m2, 15000);
     let fail = null; const mux = new Mp4Muxer.Muxer({ target: new Mp4Muxer.ArrayBufferTarget(), video: { codec, width: W, height: H, frameRate: fps }, fastStart: 'in-memory' });
     enc = new VideoEncoder({ output: (a, b) => mux.addVideoChunk(a, b), error: e => fail = e }); enc.configure(conf);
-    const hold = fps, run = DUR() * fps, tail = fps * 3, total = hold + run + tail, t0 = performance.now(); let lastq = -1;
+    const hold = fps, run = DUR() * fps, tail = fps * 3, total = hold + run + tail, t0 = performance.now(); let lastq = -1, lastf = -1;
     for (let i = 0; i < total; i++) {
       await visible(); if (me.stop) return; if (fail) throw fail;
       const q = qAt(clamp((i - hold) / run, 0, 1));
-      if (q !== lastq) { draw(m2, q, camera(c, q, opt.cam)); await settled(m2, 4000); lastq = q; }
-      g.drawImage(m2.getCanvas(), 0, 0, W, H); overlay(g, W, H, q, smooth(hold + run, hold + run + fps * .7, i));
+      if (q !== lastq) { await shoot(m2, q, camera(c, q, opt.cam)); lastq = q; lastf = -1; }
+      const f = smooth(hold + run, hold + run + fps * .7, i); if (f !== lastf) { g.drawImage(m2.getCanvas(), 0, 0, W, H); const next = qAt(clamp((i + 1 - hold) / run, 0, 1)); if (next !== q) prepare(m2, next); overlay(g, W, H, q, f); lastf = f; }
       const vf = new VideoFrame(cv, { timestamp: Math.round(i * 1e6 / fps), duration: Math.round(1e6 / fps) }); enc.encode(vf, { keyFrame: i % 60 === 0 }); vf.close();
-      while (enc.encodeQueueSize > 4 && !fail) await new Promise(r => setTimeout(r, 4));
+      while (enc.encodeQueueSize > 8 && !fail) await new Promise(r => setTimeout(r, 4));
       if (i % 5 === 0) { $('xbar').value = i / total; const left = (performance.now() - t0) / (i + 1) * (total - i); say(i < 30 ? 'Making the video…' : `Making the video. About ${left > 9e4 ? Math.round(left / 6e4) + ' min' : Math.max(1, Math.round(left / 1000)) + ' s'} left.`); }
     }
-    await enc.flush(); mux.finalize(); if (me.stop) return;
+    await enc.flush(); mux.finalize(); me.took = (performance.now() - t0) / 1000; if (me.stop) return;
     const file = new File([mux.target.buffer], (opt.title.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'drive') + '.mp4', { type: 'video/mp4' }); url = URL.createObjectURL(file); me.url = url; me.file = file;
     const v = mk('video'); v.src = url; v.controls = v.loop = v.muted = v.playsInline = true; $('view').replaceChildren(v); v.play().catch(() => {});
-    $('xbar').hidden = true; say(`Ready. ${(file.size / 1e6).toFixed(0)} MB.`); $('share').hidden = false; $('xclose').textContent = 'Close'; $('share').focus();
+    $('xbar').hidden = true; say(`Ready in ${Math.round(me.took)} s. ${(file.size / 1e6).toFixed(0)} MB.`); $('share').hidden = false; $('xclose').textContent = 'Close'; $('share').focus();
     $('share').onclick = async () => { try { if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file] }); return; } } catch (e) { if (e.name === 'AbortError') return; } const a = mk('a'); a.href = url; a.download = file.name; a.click(); };
   } catch (e) { if (!me.stop) { $('xbar').hidden = true; say('The video stopped. ' + e.message); $('xclose').textContent = 'Close'; } }
   finally { try { if (enc && enc.state !== 'closed') enc.close(); } catch {} m2?.remove(); box?.remove(); lock?.release?.().catch(() => {}); }
