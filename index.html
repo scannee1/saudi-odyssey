@@ -19,23 +19,15 @@ button{cursor:pointer;min-height:44px;border:0;border-radius:8px;padding:0 16px;
 h1,h2,.num{font-family:var(--num),"Arial Narrow",sans-serif;font-weight:var(--numw);line-height:1.05;margin:0}
 h2{font-size:26px}
 [hidden]{display:none!important}
-#stage{position:relative;height:60vh;height:60dvh;background:#1b211d;color:#fff}
+#stage{position:relative;height:74vh;height:74dvh;background:#1b211d;color:#fff}
 #map{position:absolute;inset:0}
-#hud{position:absolute;inset:0;pointer-events:none;text-shadow:0 1px 3px #000a}
-#hud .top{position:absolute;left:0;right:0;top:0;padding:calc(12px + env(safe-area-inset-top)) 64px 28px 16px;background:linear-gradient(#0009,#0000)}
-#title{pointer-events:auto;width:100%;background:none;border:0;border-bottom:1px solid #fff0;color:var(--text);font:var(--numw) calc(32px*var(--ts))/1.1 var(--num),"Arial Narrow",sans-serif;padding:4px 0;text-shadow:inherit}
-#title:focus{border-color:#fff;outline:0}
-#day{font-size:calc(46px*var(--ts));color:var(--text)}#sub{font-size:calc(14px*var(--ls));color:var(--text)}
-#live{position:absolute;left:0;right:0;bottom:0;padding:40px 16px 22px;display:flex;flex-wrap:wrap;gap:4px 22px;background:linear-gradient(#0000,#000a)}
-#live{color:var(--text)}#live div{font-size:calc(13px*var(--ls))}#live .num{font-size:calc(30px*var(--ts));display:block;font-variant-numeric:tabular-nums}
-#credit{position:absolute;right:8px;bottom:4px;font-size:11px}
-#place{width:fit-content;margin-top:8px;color:var(--text);background:#000b;border-left:4px solid var(--road);padding:4px 14px;font:var(--numw) calc(24px*var(--ts))/1.3 var(--num),"Arial Narrow",sans-serif}
+#hudc{position:absolute;left:0;right:0;bottom:0;top:env(safe-area-inset-top);width:100%;height:calc(100% - env(safe-area-inset-top));pointer-events:none}
+#threeD,#styleBtn{background:#fff;color:var(--ink);width:44px;padding:0}#threeD[aria-pressed=true],#styleBtn[aria-expanded=true]{background:var(--sun)}
+.foot{grid-column:1/-1;display:flex;align-items:center;gap:12px}.foot .key{flex:1}.tools{display:flex;gap:8px;flex:none}
+#title{width:100%;min-height:44px;border:1px solid var(--line);border-radius:8px;padding:0 12px;background:#fff}
 .sw{display:inline-block;width:18px;height:5px;border-radius:3px;margin-right:6px;vertical-align:middle}
 #list select{min-height:44px;border:1px solid var(--line);border-radius:8px;background:#fff;font-size:16px;padding:0 4px}
-#threeD{position:absolute;right:12px;top:calc(14px + env(safe-area-inset-top));background:#fff;color:var(--ink);width:44px;padding:0;pointer-events:auto}
-#styleBtn{position:absolute;right:12px;top:calc(66px + env(safe-area-inset-top));background:#fff;color:var(--ink);width:44px;padding:0;pointer-events:auto}#styleBtn[aria-expanded=true]{background:var(--sun)}
-#threeD[aria-pressed=true]{background:var(--sun)}
-#note{position:absolute;left:16px;right:16px;top:calc(176px + env(safe-area-inset-top));background:#fff;color:var(--ink);padding:10px 14px;border-radius:8px;font-size:15px;text-shadow:none;width:fit-content;max-width:420px}
+#note{position:absolute;left:16px;right:16px;top:calc(130px + env(safe-area-inset-top));background:#fff;color:var(--ink);padding:10px 14px;border-radius:8px;font-size:15px;text-shadow:none;width:fit-content;max-width:420px}
 #bar{background:var(--green);color:#fff;padding:12px 16px 14px;display:grid;grid-template-columns:56px 1fr;gap:12px;align-items:center}
 #play{width:56px;height:56px;border-radius:50%;padding:0;background:var(--sun);color:var(--ink);display:grid;place-items:center}
 #chart{display:block;width:100%;height:76px;touch-action:none;cursor:ew-resize}
@@ -68,7 +60,7 @@ label.go:focus-within{outline:3px solid #1f8fff;outline-offset:2px}
 #export canvas,#export video{max-width:100%;max-height:100%;min-height:0;border-radius:8px;object-fit:contain}
 #export .btns{display:flex;gap:10px;justify-content:center;flex-wrap:wrap}#export button{color:var(--ink)}#export .sun{background:var(--sun)}
 progress{width:100%;max-width:420px;height:8px;accent-color:var(--sun)}
-#sheet{position:fixed;left:0;right:0;bottom:0;height:42vh;height:42dvh;z-index:10;background:#fff;border-radius:14px 14px 0 0;box-shadow:0 -6px 24px #0005;display:flex;flex-direction:column}
+#sheet{position:fixed;left:0;right:0;bottom:0;height:38vh;height:38dvh;z-index:10;background:#fff;border-radius:14px 14px 0 0;box-shadow:0 -6px 24px #0005;display:flex;flex-direction:column}
 #sheet .row{margin:0;padding:10px 16px;border-bottom:1px solid var(--line)}#sheet .row div{display:flex;gap:8px}
 #styles{overflow:auto;padding:14px 16px calc(24px + env(safe-area-inset-bottom))}
 .seg div.stack1{display:grid;gap:10px}.seg .rng{display:grid;grid-template-columns:1fr auto;gap:0 12px}.seg .rng span{display:block;min-height:0;padding:0;background:none}.seg .rng output{color:var(--mute)}.seg .rng input{position:static;opacity:1;grid-column:1/-1;width:100%;height:36px;margin:0;accent-color:var(--green)}
@@ -78,19 +70,16 @@ progress{width:100%;max-width:420px;height:8px;accent-color:var(--sun)}
 @media(max-height:480px){#stage{height:78vh}}
 </style></head><body>
 <section id="stage" aria-label="Map"><div id="map"></div>
- <div id="hud"><div class="top"><input id="title" aria-label="Trip title" value="Saudi Odyssey" maxlength="40"><div id="day" class="num" hidden></div><div id="sub"></div><div id="place" hidden></div></div>
- <button id="styleBtn" aria-label="Style" aria-expanded="false" aria-controls="sheet">Aa</button>
- <button id="threeD" aria-pressed="true" aria-label="3D terrain">3D</button>
- <div id="note" role="status" hidden></div>
- <div id="live"></div><div id="credit">Imagery: Esri, Maxar, Earthstar Geographics</div></div></section>
+ <canvas id="hudc" aria-hidden="true"></canvas>
+ <div id="note" role="status" hidden></div></section>
 <section id="bar" aria-label="Playback"><button id="play" aria-label="Play"></button>
  <canvas id="chart" role="slider" tabindex="0" aria-label="Position on route" aria-valuemin="0" aria-valuemax="100"></canvas>
- <div class="key" id="key"></div></section>
+ <div class="foot"><span class="key" id="key"></span><span class="tools"><button id="threeD" aria-pressed="true" aria-label="3D terrain">3D</button><button id="styleBtn" aria-label="Style" aria-expanded="false" aria-controls="sheet">Aa</button></span></div></section>
 <main>
  <section><div class="row"><h2>Drives</h2><label class="go">Add GPX files<input class="vh" id="file" type="file" multiple></label></div>
   <ul id="list"></ul><p class="hint" id="drivehint"></p></section>
  <section><h2>Figures</h2><dl id="stats"></dl></section>
- <section><h2 style="margin-bottom:14px">Reel</h2><div id="opts"></div>
+ <section><h2 style="margin-bottom:14px">Reel</h2><div style="margin-bottom:16px"><label for="title" style="display:block;font-weight:600;margin-bottom:6px">Title</label><input id="title" maxlength="40"></div><div id="opts"></div>
   <button class="go wide" id="make">Make the video</button>
   <p class="hint">Your phone makes the video. Keep this screen open until it finishes.</p></section>
 </main>
@@ -99,5 +88,5 @@ progress{width:100%;max-width:420px;height:8px;accent-color:var(--sun)}
  <div><p id="xmsg" role="status" style="margin:0 0 8px"></p><progress id="xbar" max="1" value="0"></progress>
  <div class="btns" style="margin-top:12px"><button class="sun" id="share" hidden>Save or share</button><button id="xclose">Cancel</button></div></div></div>
 <script src="vendor/maplibre-gl.js"></script><script src="vendor/mp4-muxer.js"></script>
-<script src="track.js?v=2"></script><script src="app.js?v=2"></script>
+<script src="countries.js"></script><script src="track.js?v=3"></script><script src="app.js?v=3"></script>
 </body></html>

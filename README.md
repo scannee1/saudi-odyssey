@@ -3,6 +3,7 @@
 A web app that draws GPX drives on satellite images, plays them back and makes videos.
 
 - `index.html` holds the page and styles.
+- `countries.js` holds simplified country borders from Natural Earth.
 - `track.js` reads GPX files and works out the figures.
 - `app.js` holds the map, camera, playback and video export.
 - The Aa button opens the Style panel. Its settings stay on the phone.

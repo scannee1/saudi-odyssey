@@ -20,7 +20,7 @@ function readGPX(text, fileName) {
   };
   const ok = p => isFinite(p.lat) && isFinite(p.lon) && Math.abs(p.lat) <= 85 && Math.abs(p.lon) <= 180;
   const base = fileName.replace(/\.(gpx|xml)$/i, '');
-  const wpts = all(doc, 'wpt').map(n => ({ ...pt(n), name: kid(n, 'name') })).filter(ok).map(({ lat, lon, name }) => ({ lat, lon, name }));
+  const wpts = all(doc, 'wpt').map(n => ({ ...pt(n), name: kid(n, 'name'), sym: kid(n, 'sym') || kid(n, 'type'), desc: (kid(n, 'desc') || kid(n, 'cmt')).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60) })).filter(ok).map(({ lat, lon, name, sym, desc }) => ({ lat, lon, name, sym, desc }));
   const lines = all(doc, 'trk').map(n => ({ name: kid(n, 'name'), segs: all(n, 'trkseg').map(s => all(s, 'trkpt').map(pt).filter(ok)) }));
   if (!lines.some(l => l.segs.some(s => s.length > 1)))
     lines.push(...all(doc, 'rte').map(n => ({ name: kid(n, 'name'), segs: [all(n, 'rtept').map(pt).filter(ok)] })));
