@@ -4,14 +4,20 @@ const TILES = 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imager
 const DEM = 'https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png';
 const CREDIT = 'Imagery: Esri, Maxar, Earthstar Geographics';
 const LOOKS = {
-  dusk: { label: 'Expedition', glow: true, tint: .3, paint: { 'raster-saturation': -.3, 'raster-contrast': .22, 'raster-brightness-max': .6 } },
-  day: { label: 'Day', paint: { 'raster-saturation': 0, 'raster-contrast': 0, 'raster-brightness-max': 1 } },
-  gold: { label: 'Gold', paint: { 'raster-saturation': .35, 'raster-contrast': .18, 'raster-brightness-max': .92 } },
+  dusk: { label: 'Expedition', dot: true, tint: .3, glow: 55, dark: 50, width: 3, paint: { 'raster-saturation': -.3, 'raster-contrast': .22 } },
+  day: { label: 'Day', glow: 0, dark: 0, width: 4.5, paint: { 'raster-saturation': 0, 'raster-contrast': 0 } },
+  gold: { label: 'Gold', glow: 0, dark: 10, width: 4.5, paint: { 'raster-saturation': .35, 'raster-contrast': .18 } },
 };
-const ROAD = '#ffb02e', SAND = '#2fd0ff';
+// name: [family, weight, size correction]
+const FONTS = { bebas: ['Bebas Neue', 400, 1.08], saira: ['Saira Condensed', 700, 1], oswald: ['Oswald', 600, .86], rajdhani: ['Rajdhani', 700, 1], stencil: ['Black Ops One', 400, .78], type: ['Special Elite', 400, .78] };
+const FONT_LABELS = { bebas: 'Bebas', saira: 'Saira', oswald: 'Oswald', rajdhani: 'Rajdhani', stencil: 'Stencil', type: 'Typewriter' };
+const SHOWS = { day: 'Day', date: 'Date and time', km: 'Distance', ele: 'Height', off: 'Off-road distance', places: 'Place names' };
+const STYLE = { font: 'bebas', size: 100, text: '#ffffff', road: '#ffb02e', sand: '#2fd0ff', glow: 55, dark: 50, width: 3, hide: [] };
+let ROAD, SAND; const shows = k => !opt.hide.includes(k), fontOf = () => FONTS[opt.font] || FONTS.bebas;
 const SHAPES = { reel: ['Reel 9:16', 1080, 1920], square: ['Square 1:1', 1080, 1080], wide: ['Wide 16:9', 1920, 1080] };
 const CAMS = { above: 'Above', flight: 'Flight', follow: 'Low behind', whole: 'Whole route' };
-const opt = Object.assign({ title: 'Saudi Odyssey', cam: 'above', look: 'dusk', shape: 'reel', dur: 60, d3: true, line: 'surface' }, read());
+const opt = Object.assign({ title: 'Saudi Odyssey', cam: 'above', look: 'dusk', shape: 'reel', dur: 60, d3: true, line: 'surface' }, STYLE, read()); if (!Array.isArray(opt.hide)) opt.hide = [];
+if (!LOOKS[opt.look]) opt.look = 'dusk'; ROAD = opt.road; SAND = opt.sand;
 function read() { try { return JSON.parse(localStorage.odyssey || '{}'); } catch { return {}; } }
 function keep() { try { localStorage.odyssey = JSON.stringify(opt); } catch {} }
 
@@ -123,11 +129,13 @@ function fill(map) {
   set('wpts', r.wpts.filter(w => w.name).map(w => { const img = 'w' + map._imgs++; map.addImage(img, labelImage(w.name), { pixelRatio: 2 }); return point(w, { img }); }));
 }
 function setLook(map) {
-  const L = LOOKS[opt.look] || LOOKS.dusk, g = !!L.glow; for (const k in L.paint) map.setPaintProperty('sat', k, L.paint[k]);
-  map.setPaintProperty('tint', 'background-opacity', L.tint || 0); map.setPaintProperty('all', 'line-opacity', g ? .28 : .55);
-  for (const id of ['done0', 'live0']) { map.setPaintProperty(id, 'line-color', g ? ['get', 'c'] : '#000'); map.setPaintProperty(id, 'line-width', g ? 14 : 8); map.setPaintProperty(id, 'line-blur', g ? 11 : 0); }
-  for (const id of ['done', 'live']) map.setPaintProperty(id, 'line-width', g ? 3.2 : 4.5);
-  map.setLayoutProperty('head', 'visibility', g ? 'none' : 'visible'); for (const id of ['dot0', 'dot']) map.setLayoutProperty(id, 'visibility', g ? 'visible' : 'none');
+  const L = LOOKS[opt.look], g = opt.glow > 0, w = +opt.width; for (const k in L.paint) map.setPaintProperty('sat', k, L.paint[k]);
+  map.setPaintProperty('sat', 'raster-brightness-max', 1 - .8 * opt.dark / 100); map.setPaintProperty('tint', 'background-opacity', L.tint || 0); map.setPaintProperty('all', 'line-opacity', L.dot ? .28 : .55);
+  const o = g ? opt.glow / 100 : .45; map.setPaintProperty('live0', 'line-opacity', o); map.setPaintProperty('done0', 'line-opacity', ['case', ['boolean', ['feature-state', 'on'], false], o, 0]);
+  for (const id of ['done0', 'live0']) { map.setPaintProperty(id, 'line-color', g ? ['get', 'c'] : '#000'); map.setPaintProperty(id, 'line-width', g ? w + 11 : w + 3.5); map.setPaintProperty(id, 'line-blur', g ? 10 : 0); }
+  for (const id of ['done', 'live']) map.setPaintProperty(id, 'line-width', w);
+  map.setLayoutProperty('head', 'visibility', L.dot ? 'none' : 'visible'); for (const id of ['dot0', 'dot']) map.setLayoutProperty(id, 'visibility', L.dot ? 'visible' : 'none');
+  map.setLayoutProperty('wpts', 'visibility', shows('places') ? 'visible' : 'none');
 }
 function setTerrain(map) { map.setTerrain(opt.d3 ? { source: 'dem', exaggeration: 1.5 } : null); }
 
@@ -168,22 +176,22 @@ function draw(map, q, cam) {
 let map, mapOK = false;
 function note(t) { $('note').hidden = !t; $('note').textContent = t || ''; clearTimeout(note.t); if (t) note.t = setTimeout(() => $('note').hidden = true, 9000); }
 function figures(h) {
-  const r = route, a = [[fKm(h.km), 'km driven']]; if (r.hasEle) a.push([Math.round(h.e).toLocaleString('en-GB'), 'm height']); if (r.off.at(-1) > 0) a.push([fKm(offAt(h)), 'km off-road']); if (r.timed && r.bySpeed) a.push([Math.round(h.v || 0), 'km/h']); return a;
+  const r = route, a = []; if (shows('km')) a.push([fKm(h.km), 'km driven']); if (r.hasEle && shows('ele')) a.push([Math.round(h.e).toLocaleString('en-GB'), 'm height']); if (r.off.at(-1) > 0 && shows('off')) a.push([fKm(offAt(h)), 'km off-road']); if (r.timed && r.bySpeed) a.push([Math.round(h.v || 0), 'km/h']); return a;
 }
 const offAt = h => route.off[h.i] + (route.P[h.i + 1]?.o && !route.P[h.i + 1].brk ? Math.max(0, h.km - route.P[h.i].km) : 0);
 const isOff = h => !!(route.P[h.i + 1] || route.P[h.i]).o;
 function heads(h) { // day, date line, drive name
   let k = 0, d = route.on[0]; for (const x of route.on) { d = x; if (h.km <= (k += x.km)) break; }
-  return { day: h.t ? `Day ${dayOf(h.t) - dayOf(route.first) + 1}` : '', when: h.t ? `${fDate(h.t)}, ${fTime(h.t)}` : '', drive: d.name };
+  return { day: h.t && shows('day') ? `Day ${dayOf(h.t) - dayOf(route.first) + 1}` : '', when: h.t && shows('date') ? `${fDate(h.t)}, ${fTime(h.t)}` : '', drive: d.name };
 }
-const card = h => { const span = route.km / opt.dur * 2.6; return route.cards.findLast(c => c.km <= h.km && h.km - c.km < span); };
+const card = h => { if (!shows('places')) return null; const span = route.km / opt.dur * 2.6; return route.cards.findLast(c => c.km <= h.km && h.km - c.km < span); };
 function subtitle() { const r = route; if (!r) return ''; const t = r.on.filter(d => d.start), a = t.length ? fDate(t[0].start) : '', b = t.length ? fDate(Math.max(...t.map(d => d.end))) : ''; const day = a === b ? a : `${a} to ${b}`; return [day, r.on.length === 1 ? r.on[0].name : `${r.on.length} drives`].filter(Boolean).join(' · '); }
 function show(moveCam) {
   $('play').innerHTML = playing ? '<svg width="22" height="22" viewBox="0 0 22 22"><path d="M3 2h5v18H3zM14 2h5v18h-5z"/></svg>' : '<svg width="24" height="24" viewBox="0 0 24 24"><path d="M6 3l15 9-15 9z"/></svg>';
   $('play').setAttribute('aria-label', playing ? 'Pause' : 'Play'); chart();
   if (!route) { $('live').replaceChildren(); return; }
   const h = at(route.P, route.km * p);
-  const t = heads(h), k = playing || (p > 0 && p < 1) ? card(h) : null; $('sub').textContent = p > 0 && p < 1 ? [t.day, t.when, t.drive].filter(Boolean).join(' · ') : subtitle();
+  const t = heads(h), k = playing || (p > 0 && p < 1) ? card(h) : null; const mid = p > 0 && p < 1; $('day').textContent = mid ? t.day : ''; $('day').hidden = !mid || !t.day; $('sub').textContent = mid ? [t.when, t.drive].filter(Boolean).join(' · ') : subtitle();
   $('place').hidden = !k; $('place').textContent = k ? k.name : '';
   $('live').replaceChildren(...figures(h).map(([n, u]) => { const d = mk('div'); d.append(mk('span', 'num', n), u); return d; }));
   if (mapOK) draw(map, p, moveCam && cams ? camera(cams, p, opt.cam) : null);
@@ -199,13 +207,17 @@ function chart() {
   else { g.globalAlpha = .35; g.fillStyle = '#fff'; g.fillRect(0, H / 2 - 3, W, 6); g.globalAlpha = 1; g.fillStyle = ROAD; g.fillRect(0, H / 2 - 3, x, 6); }
   g.globalAlpha = 1; g.fillStyle = '#fff'; g.fillRect(clamp(x - 1.5, 0, W - 3), 0, 3, H);
 }
-function rebuild() {
-  makeRoute(); playing = false; p = 0; cams = null; const r = route;
-  $('sub').textContent = subtitle();
+function keyRow() {
+  const r = route;
   const key = $('key'); key.replaceChildren();
   const add = (t, c) => { const e = mk('span', '', t); if (c) { const b = mk('i', 'sw'); b.style.background = c; e.prepend(b); } key.append(e); };
   if (r) { if (r.bySpeed) { add('0'); key.append(mk('span', 'ramp')); add(`${r.vmax} km/h`); } else { add('Road', ROAD); add('Off-road', SAND); }
     if (r.on.some(d => d.sample)) add('Straight lines between towns. Not for navigation.'); else if (r.hasEle) add('Bars show ground height'); } else add('Tick a drive to show it');
+}
+function rebuild() {
+  makeRoute(); playing = false; p = 0; cams = null; const r = route;
+  $('sub').textContent = subtitle();
+  keyRow();
   stats(); list(); if (mapOK) { fill(map); frame(); } p = r ? 1 : 0; show(false);
 }
 function frame() { if (!route) return; cams = plan(map, opt.dur, { top: 100, bottom: 110, left: 36, right: 36 }); map.jumpTo({ center: [cams.over.lon, cams.over.lat], zoom: cams.over.zoom, pitch: 0, bearing: 0 }); }
@@ -240,9 +252,27 @@ async function addFiles(files) {
   if (n) rebuild(); note([n && `${n} drive${n > 1 ? 's' : ''} added.`, same && `${same} already here.`, ...bad].filter(Boolean).join(' '));
 }
 function options() {
-  const seg = (key, legend, items) => { const f = mk('fieldset', 'seg'), d = mk('div'); f.append(mk('legend', '', legend), d); for (const [v, t] of items) { const l = mk('label'), i = mk('input'); i.type = 'radio'; i.name = key; i.checked = String(opt[key]) === String(v); i.onchange = () => { opt[key] = v; keep(); if (key === 'line') return rebuild(); if (mapOK) { if (key === 'look') setLook(map); if (route && (key === 'dur' || key === 'cam')) { cams = plan(map, opt.dur, { top: 100, bottom: 110, left: 36, right: 36 }); if (p > 0 && p < 1) show(true); } } }; l.append(i, mk('span', '', t)); d.append(l); } return f; };
+  const seg = (key, legend, items) => { const f = mk('fieldset', 'seg'), d = mk('div'); f.append(mk('legend', '', legend), d); for (const [v, t] of items) { const l = mk('label'), i = mk('input'); i.type = 'radio'; i.name = key; i.checked = String(opt[key]) === String(v); i.onchange = () => { opt[key] = v; keep(); if (key === 'look') { const L = LOOKS[v]; Object.assign(opt, { glow: L.glow, dark: L.dark, width: L.width }); keep(); stylePanel(); } if (key === 'line') return rebuild(); if (mapOK) { if (key === 'look') setLook(map); if (route && (key === 'dur' || key === 'cam')) { cams = plan(map, opt.dur, { top: 100, bottom: 110, left: 36, right: 36 }); if (p > 0 && p < 1) show(true); } } }; l.append(i, mk('span', '', t)); d.append(l); } return f; };
   $('opts').append(seg('cam', 'Camera', Object.entries(CAMS)), seg('look', 'Look', Object.entries(LOOKS).map(([k, v]) => [k, v.label])), seg('line', 'Line colour', [['surface', 'Road and off-road'], ['speed', 'Speed']]), seg('dur', 'Length', [[15, '15 s'], [30, '30 s'], [60, '60 s'], [90, '90 s']]), seg('shape', 'Shape', Object.entries(SHAPES).map(([k, v]) => [k, v[0]])));
 }
+function applyStyle(colours) {
+  const [f, w, k] = fontOf(), st = document.documentElement.style; st.setProperty('--num', `"${f}"`); st.setProperty('--numw', w); st.setProperty('--ts', opt.size / 100 * k); st.setProperty('--ls', opt.size / 100); st.setProperty('--text', opt.text); st.setProperty('--road', opt.road);
+  ROAD = opt.road; SAND = opt.sand; if (colours && route) { makeRoute(); keyRow(); if (mapOK) fill(map); } if (mapOK) setLook(map); show(false);
+}
+let due = 0, dueColours = false; function restyle(colours) { keep(); dueColours ||= colours; if (!due) due = requestAnimationFrame(() => { const c = dueColours; due = 0; dueColours = false; applyStyle(c); }); }
+function stylePanel() {
+  const box = $('styles'); box.replaceChildren(); const fs = (t, cls) => { const f = mk('fieldset', 'seg'), d = mk('div', cls); f.append(mk('legend', '', t), d); box.append(f); return d; };
+  const pill = (type, name, text, on, fn) => { const l = mk('label'), i = mk('input'), t = mk('span', '', text); i.type = type; i.name = name; i.checked = on; i.onchange = () => fn(i.checked); l.append(i, t); return [l, t]; };
+  const ff = fs('Font for titles and numbers'); for (const k in FONTS) { const [l, t] = pill('radio', 'font', FONT_LABELS[k], opt.font === k, () => { opt.font = k; restyle(); }); t.style.font = `${FONTS[k][1]} ${Math.round(21 * FONTS[k][2])}px "${FONTS[k][0]}"`; ff.append(l); }
+  const range = (d, key, text, a, b, step, unit) => { const l = mk('label', 'rng'), i = mk('input'), o = mk('output', '', opt[key] + unit); i.type = 'range'; i.min = a; i.max = b; i.step = step; i.value = opt[key]; i.oninput = () => { opt[key] = +i.value; o.textContent = i.value + unit; restyle(); }; l.append(mk('span', '', text), o, i); d.append(l); };
+  const sz = fs('Size', 'stack1'); range(sz, 'size', 'Text size', 70, 130, 5, '%');
+  const cs = fs('Colours'); for (const [k, t] of [['text', 'Text'], ['road', 'Road line'], ['sand', 'Off-road line']]) { const l = mk('label', 'col'), i = mk('input'); i.type = 'color'; i.value = opt[k]; i.oninput = () => { opt[k] = i.value; restyle(k !== 'text'); }; l.append(i, t); cs.append(l); }
+  const ln = fs('Line and map', 'stack1'); range(ln, 'width', 'Line thickness', 1, 8, .5, ''); range(ln, 'glow', 'Line glow', 0, 100, 5, '%'); range(ln, 'dark', 'Map darkness', 0, 90, 5, '%');
+  const sh = fs('Show on the map and in videos'); for (const k in SHOWS) sh.append(pill('checkbox', 'show-' + k, SHOWS[k], shows(k), on => { opt.hide = opt.hide.filter(x => x !== k); if (!on) opt.hide.push(k); restyle(); })[0]);
+}
+function openStyle(on) { $('sheet').hidden = !on; $('styleBtn').setAttribute('aria-expanded', on); if (on) { scrollTo(0, 0); playing = false; if (route && (p <= 0 || p >= 1)) p = .45; show(true); $('styleClose').focus({ preventScroll: true }); } else $('styleBtn').focus({ preventScroll: true }); }
+$('styleBtn').onclick = () => openStyle($('sheet').hidden); $('styleClose').onclick = () => openStyle(false);
+$('styleReset').onclick = () => { const L = LOOKS[opt.look]; Object.assign(opt, STYLE, { hide: [], glow: L.glow, dark: L.dark, width: L.width }); stylePanel(); restyle(true); };
 function tick(t) { if (!playing) return; const dt = Math.min(.1, (t - last) / 1000); last = t; p = Math.min(1, p + dt / opt.dur); if (p >= 1) playing = false; show(true); if (playing) requestAnimationFrame(tick); }
 $('play').onclick = () => { if (!route) return; if (!playing) { if (p >= 1) p = 0; playing = true; last = performance.now(); requestAnimationFrame(tick); } else playing = false; show(playing); };
 const seek = e => { const b = $('chart').getBoundingClientRect(); p = clamp((e.clientX - b.left) / b.width, 0, 1); show(true); };
@@ -257,26 +287,26 @@ const ro = new ResizeObserver(() => { if (mapOK && route) cams = plan(map, opt.d
 // ---------- video ----------
 let job = null;
 function overlay(g, W, H, q, fade) { // fade 0 = driving, 1 = end card
-  const r = route, u = Math.min(W, H) / 1080, m = 60 * u, F = '"Saira Condensed","Arial Narrow",sans-serif', T = 'Saira,system-ui,sans-serif', tall = H > W, top = tall ? 220 * u : m, base = H - (tall ? 330 * u : m), h = at(r.P, r.km * q), t = heads(h);
-  const text = (s, x, y, size, w, f, wt, c, right) => { g.font = `${wt} ${size}px ${f}`; const z = g.measureText(s).width; if (z > w) g.font = `${wt} ${size * w / z}px ${f}`; g.textAlign = right ? 'right' : 'left'; g.fillStyle = c; g.fillText(s, x, y); return Math.min(z, w); };
+  const r = route, u = Math.min(W, H) / 1080, m = 60 * u, [ff, FW, fk] = fontOf(), F = `"${ff}","Arial Narrow",sans-serif`, z = opt.size / 100, v = z * u, C = opt.text, T = 'Saira,system-ui,sans-serif', tall = H > W, top = tall ? 220 * u : m, base = H - (tall ? 330 * u : m), h = at(r.P, r.km * q), t = heads(h);
+  const text = (s, x, y, size, w, f, wt, c, right) => { if (f === F) { size *= fk; wt = FW; } g.font = `${wt} ${size}px ${f}`; const wd = g.measureText(s).width; if (wd > w) g.font = `${wt} ${size * w / wd}px ${f}`; g.textAlign = right ? 'right' : 'left'; g.fillStyle = c; g.fillText(s, x, y); return Math.min(wd, w); };
   g.textBaseline = 'alphabetic';
   let s = g.createLinearGradient(0, 0, 0, top + 300 * u); s.addColorStop(0, '#000c'); s.addColorStop(1, '#0000'); g.fillStyle = s; g.fillRect(0, 0, W, top + 300 * u);
   s = g.createLinearGradient(0, base - 420 * u, 0, H); s.addColorStop(0, '#0000'); s.addColorStop(1, '#000b'); g.fillStyle = s; g.fillRect(0, base - 420 * u, W, H);
   if (fade) { g.globalAlpha = .55 * fade; g.fillStyle = '#0c0a05'; g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
-  const half = (W - 2 * m) * .56; text(opt.title, m, top, 40 * u, half, T, 500, ROAD);
-  const big = t.day || t.drive; text(fade > .5 ? 'The whole route' : big, m, top + 112 * u, 124 * u, half, F, 700, '#fff'); if (t.when && fade < .5) text(t.when, m, top + 164 * u, 36 * u, half, T, 500, '#ffffffcc');
+  const half = (W - 2 * m) * .56; text(opt.title, m, top, 40 * v, half, T, 500, ROAD);
+  const big = t.day || t.drive; text(fade > .5 ? 'The whole route' : big, m, top + 116 * v, 124 * v, half, F, 700, C); if (t.when && fade < .5) text(t.when, m, top + 168 * v, 36 * v, half, T, 500, C);
   g.globalAlpha = 1 - fade;
-  if (t.day) text(t.drive, W - m, top, 40 * u, (W - 2 * m) * .4, T, 500, '#fff', true);
-  const o = isOff(h), tag = o ? 'Off-road' : 'Road'; g.font = `600 ${38 * u}px ${T}`; const tw = g.measureText(tag).width; g.fillStyle = '#000a'; g.fillRect(W - m - tw - 62 * u, top + 34 * u, tw + 62 * u, 62 * u); g.fillStyle = o ? SAND : ROAD; g.fillRect(W - m - tw - 62 * u, top + 34 * u, 7 * u, 62 * u); text(tag, W - m - 24 * u, top + 78 * u, 38 * u, 400 * u, T, 600, o ? SAND : ROAD, true);
-  const k = card(h); if (k && q < 1) { const life = (h.km - k.km) / (r.km / opt.dur * 2.6), a = smooth(0, .12, life) * (1 - smooth(.85, 1, life)), y = top + 230 * u; g.globalAlpha = a; g.font = `700 ${76 * u}px ${F}`; const w = Math.min(g.measureText(k.name).width, W - 2 * m - 110 * u); g.fillStyle = '#000b'; g.fillRect(m, y, w + 100 * u, 116 * u); g.fillStyle = ROAD; g.beginPath(); g.arc(m + 42 * u, y + 58 * u, 13 * u, 0, 7); g.fill(); text(k.name, m + 76 * u, y + 84 * u, 76 * u, w, F, 700, '#fff'); }
+  if (t.day) text(t.drive, W - m, top, 40 * v, (W - 2 * m) * .4, T, 500, C, true);
+  const o = isOff(h), tag = o ? 'Off-road' : 'Road'; g.font = `600 ${38 * v}px ${T}`; const tw = g.measureText(tag).width, tx = W - m - tw - 62 * v; g.fillStyle = '#000a'; g.fillRect(tx, top + 34 * v, tw + 62 * v, 62 * v); g.fillStyle = o ? SAND : ROAD; g.fillRect(tx, top + 34 * v, 7 * u, 62 * v); text(tag, W - m - 24 * v, top + 78 * v, 38 * v, 600 * v, T, 600, o ? SAND : ROAD, true);
+  const k = card(h); if (k && q < 1) { const life = (h.km - k.km) / (r.km / opt.dur * 2.6), a = smooth(0, .12, life) * (1 - smooth(.85, 1, life)), y = top + 230 * v; g.globalAlpha = a; g.font = `${FW} ${76 * v * fk}px ${F}`; const w = Math.min(g.measureText(k.name).width, W - 2 * m - 110 * v); g.fillStyle = '#000b'; g.fillRect(m, y, w + 100 * v, 116 * v); g.fillStyle = ROAD; g.beginPath(); g.arc(m + 42 * v, y + 58 * v, 13 * v, 0, 7); g.fill(); text(k.name, m + 76 * v, y + 84 * v, 76 * v, w + 1, F, 700, C); }
   // Height panel. It shows the full profile, and fills as the drive moves.
-  g.globalAlpha = 1; const pw = W - 2 * m, ph = 250 * u, py = base - ph, gx = m + 26 * u, gw = pw - 52 * u, gh = 96 * u, gy = py + 24 * u; g.fillStyle = '#000000a8'; g.fillRect(m, py, pw, ph);
+  g.globalAlpha = 1; const end = [], live = figures(h), any = live.length > 0, pw = W - 2 * m, ph = (any ? 134 * u + 122 * v : 144 * u), py = base - ph, gx = m + 26 * u, gw = pw - 52 * u, gh = 96 * u, gy = py + 24 * u; g.fillStyle = '#000000a8'; g.fillRect(m, py, pw, ph);
   if (r.hasEle) { const n = 180; r.prof2 ||= Array.from({ length: n }, (_, i) => at(r.P, r.km * i / (n - 1))); const es = r.prof2.map(x => x.e), lo = Math.min(...es), hi = Math.max(...es, lo + 20); r.prof2.forEach((x, i) => { const f = .06 + .94 * (x.e - lo) / (hi - lo), on = i / (n - 1) <= q; g.fillStyle = on ? r.P[x.i].o ? SAND : ROAD : '#ffffff38'; g.fillRect(gx + gw * i / n, gy + gh * (1 - f), gw / n + .6, gh * f); }); }
   else { g.fillStyle = '#ffffff38'; g.fillRect(gx, gy + gh / 2 - 5 * u, gw, 10 * u); g.fillStyle = ROAD; g.fillRect(gx, gy + gh / 2 - 5 * u, gw * q, 10 * u); }
   g.fillStyle = '#fff'; g.fillRect(gx + gw * q - 2 * u, gy - 6 * u, 4 * u, gh + 12 * u);
-  const cells = (a, alpha) => { g.globalAlpha = alpha; const cw = gw / a.length; a.forEach(([v, l], i) => { text(String(v), gx + cw * i, py + 192 * u, 68 * u, cw - 34 * u, F, 700, '#fff'); text(l, gx + cw * i, py + 230 * u, 30 * u, cw - 16 * u, T, 500, l === 'km off-road' ? SAND : '#ffffffcc'); }); g.globalAlpha = 1; };
-  if (fade < 1) cells(figures(h), 1 - fade);
-  if (fade > 0) { const d = r.on, mv = d.reduce((a, x) => a + (x.moving || 0), 0), a = [[fKm(r.km), 'km driven']]; if (r.off.at(-1) > 0) a.push([fKm(r.off.at(-1)), 'km off-road']); if (r.timed) a.push([fDur(mv), 'moving']); if (r.hasEle) a.push([Math.round(Math.max(...d.map(x => x.high))).toLocaleString('en-GB'), 'm highest']); cells(a, fade); }
+  const cells = (a, alpha) => { g.globalAlpha = alpha; const cw = gw / a.length, y = gy + gh; a.forEach(([v1, l], i) => { text(String(v1), gx + cw * i, y + 74 * v, 68 * v, cw - 34 * u, F, 700, C); text(l, gx + cw * i, y + 112 * v, 30 * v, cw - 16 * u, T, 500, l === 'km off-road' ? SAND : C); }); g.globalAlpha = 1; };
+  if (fade < 1) cells(live, 1 - fade);
+  if (fade > 0) { const d = r.on, mv = d.reduce((a, x) => a + (x.moving || 0), 0), a = end; if (shows('km')) a.push([fKm(r.km), 'km driven']); if (r.off.at(-1) > 0 && shows('off')) a.push([fKm(r.off.at(-1)), 'km off-road']); if (r.timed && any) a.push([fDur(mv), 'moving']); if (r.hasEle && shows('ele')) a.push([Math.round(Math.max(...d.map(x => x.high))).toLocaleString('en-GB'), 'm highest']); cells(a, fade); }
   text(CREDIT, m, base + 34 * u, 22 * u, pw, T, 400, '#ffffffc0');
 }
 async function pick(W, H, fps) {
@@ -293,7 +323,7 @@ async function makeVideo() {
   try {
     const found = await pick(W, H, fps); if (!found) throw Error('This browser cannot make videos. Use Safari on iOS 16.4 or later, or Chrome.');
     const [conf, codec] = found; try { lock = await navigator.wakeLock?.request('screen'); } catch {}
-    await Promise.all(['700 80px "Saira Condensed"', '500 30px Saira'].map(f => document.fonts.load(f))).catch(() => {});
+    await Promise.all([`${fontOf()[1]} 80px "${fontOf()[0]}"`, '500 30px Saira', '600 30px Saira'].map(f => document.fonts.load(f))).catch(() => {});
     box = mk('div'); box.id = 'xmap'; const S = 2.5; box.style.width = W / S + 'px'; box.style.height = H / S + 'px'; document.body.append(box);
     m2 = newMap(box, { interactive: false, preserveDrawingBuffer: true, pixelRatio: S, maxCanvasSize: [4096, 4096] }); await ready(m2); setLook(m2); setTerrain(m2); fill(m2);
     const c = plan(m2, opt.dur, H > W ? { top: 170, bottom: 190, left: 40, right: 40 } : { top: 90, bottom: 90, left: 40, right: 40 });
@@ -322,7 +352,7 @@ $('make').onclick = makeVideo;
 $('xclose').onclick = () => { if (job) { job.stop = true; if (job.url) URL.revokeObjectURL(job.url); } job = null; $('view').replaceChildren(); $('export').hidden = true; $('make').focus(); };
 
 // ---------- start ----------
-options(); makeRoute(); rebuild();
+options(); stylePanel(); makeRoute(); rebuild(); applyStyle(false);
 (async () => {
   try { drives = await store('readonly', s => s.getAll()); if (drives.length) rebuild(); } catch {}
   navigator.storage?.persist?.().catch(() => {});

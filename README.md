@@ -5,6 +5,7 @@ A web app that draws GPX drives on satellite images, plays them back and makes v
 - `index.html` holds the page and styles.
 - `track.js` reads GPX files and works out the figures.
 - `app.js` holds the map, camera, playback and video export.
+- The Aa button opens the Style panel. Its settings stay on the phone.
 - `vendor/` holds MapLibre GL 4.7.1 and mp4-muxer 5.
 
 Put the folder on any static web host with HTTPS. There is no build step.
