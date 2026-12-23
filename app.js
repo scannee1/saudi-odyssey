@@ -11,8 +11,11 @@ const LOOKS = {
 // name: [family, weight, size correction]
 const FONTS = { bebas: ['Bebas Neue', 400, 1.08], saira: ['Saira Condensed', 700, 1], oswald: ['Oswald', 600, .86], rajdhani: ['Rajdhani', 700, 1], stencil: ['Black Ops One', 400, .78], type: ['Special Elite', 400, .78] };
 const FONT_LABELS = { bebas: 'Bebas', saira: 'Saira', oswald: 'Oswald', rajdhani: 'Rajdhani', stencil: 'Stencil', type: 'Typewriter' };
+const LAYOUTS = { a: 'Expedition', b: 'Clean', c: 'Bold' };
+// Small text: [labels, descriptions]
+const SMALLS = { tech: ['Share Tech Mono', 'Montserrat'], clean: ['Saira', 'Saira'], round: ['Montserrat', 'Montserrat'] }, SMALL_LABELS = { tech: 'Technical', clean: 'Clean', round: 'Round' };
 const SHOWS = { day: 'Day', date: 'Date and time', km: 'Distance', ele: 'Height', off: 'Off-road distance', places: 'Place names' };
-const STYLE = { font: 'bebas', size: 100, text: '#f6f2e8', road: '#f2ac3c', sand: '#35c5f0', glow: 60, dark: 55, width: 2.8, hide: [] };
+const STYLE = { layout: 'a', small: 'tech', font: 'bebas', size: 100, text: '#f6f2e8', road: '#f2ac3c', sand: '#35c5f0', glow: 60, dark: 55, width: 2.8, hide: [] };
 let ROAD, SAND; const shows = k => !opt.hide.includes(k), fontOf = () => FONTS[opt.font] || FONTS.bebas;
 const SHAPES = { reel: ['Reel 9:16', 1080, 1920], square: ['Square 1:1', 1080, 1080], wide: ['Wide 16:9', 1920, 1080] };
 const CAMS = { above: 'Flat map', whole: 'Whole route', flight: 'Tilted flight', follow: 'Low behind' };
@@ -329,9 +332,11 @@ function options() {
   const seg = (key, legend, items) => { const f = mk('fieldset', 'seg'), d = mk('div'); f.append(mk('legend', '', legend), d); for (const [v, t] of items) { const l = mk('label'), i = mk('input'); i.type = 'radio'; i.name = key; i.checked = String(opt[key]) === String(v); i.onchange = () => { opt[key] = v; keep(); if (key === 'look') { const L = LOOKS[v]; Object.assign(opt, { glow: L.glow, dark: L.dark, width: L.width }); keep(); stylePanel(); } if (key === 'line') return rebuild(); if (mapOK) { if (key === 'look') setLook(map); if (route && (key === 'dur' || key === 'cam' || key === 'steady')) { cams = plan(map, DUR(), PAD()); if (p > 0 && p < 1) show(true); } } }; l.append(i, mk('span', '', t)); d.append(l); } return f; };
   $('opts').append(seg('cam', 'Camera', Object.entries(CAMS)), zoomBox(), seg('steady', 'Zoom during the drive', [[false, 'Closer off-road'], [true, 'Always the same']]), seg('look', 'Look', Object.entries(LOOKS).map(([k, v]) => [k, v.label])), seg('line', 'Line colour', [['surface', 'Road and off-road'], ['speed', 'Speed']]), seg('dur', 'Length', [['auto', 'Automatic'], [15, '15 s'], [30, '30 s'], [60, '60 s'], [90, '90 s'], [120, '120 s']]), seg('shape', 'Shape', Object.entries(SHAPES).map(([k, v]) => [k, v[0]])));
 }
+const smallFonts = () => { const [a, b] = SMALLS[opt.small] || SMALLS.tech; return [`500 30px "${a}"`, `600 30px "${b}"`, '400 20px Saira']; };
 let applied = '';
 function applyStyle(colours) {
   const [f, w, k] = fontOf(), st = document.documentElement.style; st.setProperty('--num', `"${f}"`); st.setProperty('--numw', w); st.setProperty('--ts', opt.size / 100 * k); st.setProperty('--ls', opt.size / 100); st.setProperty('--text', opt.text); st.setProperty('--road', opt.road);
+  Promise.all(smallFonts().map(x => document.fonts.load(x))).then(hud).catch(() => {});
   document.fonts.load(`${w} 40px "${f}"`).then(() => { if (applied !== f) { applied = f; if (mapOK) fill(map); show(false); } }).catch(() => {});
   ROAD = opt.road; SAND = opt.sand; if (colours && route) { makeRoute(); keyRow(); if (mapOK) fill(map); } if (mapOK) setLook(map); show(false);
 }
@@ -339,7 +344,9 @@ let due = 0, dueColours = false; function restyle(colours) { keep(); dueColours 
 function stylePanel() {
   const box = $('styles'); box.replaceChildren(); const fs = (t, cls) => { const f = mk('fieldset', 'seg'), d = mk('div', cls); f.append(mk('legend', '', t), d); box.append(f); return d; };
   const pill = (type, name, text, on, fn) => { const l = mk('label'), i = mk('input'), t = mk('span', '', text); i.type = type; i.name = name; i.checked = on; i.onchange = () => fn(i.checked); l.append(i, t); return [l, t]; };
+  const lf = fs('Layout'); for (const k in LAYOUTS) lf.append(pill('radio', 'layout', LAYOUTS[k], opt.layout === k, () => { opt.layout = k; restyle(); })[0]);
   const ff = fs('Font for titles and numbers'); for (const k in FONTS) { const [l, t] = pill('radio', 'font', FONT_LABELS[k], opt.font === k, () => { opt.font = k; restyle(); }); t.style.font = `${FONTS[k][1]} ${Math.round(21 * FONTS[k][2])}px "${FONTS[k][0]}"`; ff.append(l); }
+  const sf = fs('Font for small text'); for (const k in SMALLS) { const [l, t] = pill('radio', 'small', SMALL_LABELS[k], opt.small === k, () => { opt.small = k; restyle(); }); t.style.fontFamily = `"${SMALLS[k][0]}"`; sf.append(l); }
   const range = (d, key, text, a, b, step, unit) => { const l = mk('label', 'rng'), i = mk('input'), o = mk('output', '', opt[key] + unit); i.type = 'range'; i.min = a; i.max = b; i.step = step; i.value = opt[key]; i.oninput = () => { opt[key] = +i.value; o.textContent = i.value + unit; restyle(); }; l.append(mk('span', '', text), o, i); d.append(l); };
   const sz = fs('Size', 'stack1'); range(sz, 'size', 'Text size', 70, 130, 5, '%');
   const cs = fs('Colours'); for (const [k, t] of [['text', 'Text'], ['road', 'Road line'], ['sand', 'Off-road line']]) { const l = mk('label', 'col'), i = mk('input'); i.type = 'color'; i.value = opt[k]; i.oninput = () => { opt[k] = i.value; restyle(k !== 'text'); }; l.append(i, t); cs.append(l); }
@@ -364,41 +371,61 @@ const ro = new ResizeObserver(() => { if (mapOK && route) cams = plan(map, DUR()
 let job = null;
 // One drawing for the live map and the video, so that both look the same.
 function overlay(g, W, H, q, fade, live) { // fade 0 = driving, 1 = the whole route
-  const r = route, tall = H > W, u = live ? clamp(W / 860, .44, .6) : Math.min(W, H) / 1080, m = (live ? 36 : 56) * u, v = opt.size / 100 * u, T = 'Saira,system-ui,sans-serif', [ff, FW, fk] = fontOf(), F = `"${ff}","Arial Narrow",sans-serif`, C = opt.text, dim = '#cfc8b8b8';
-  const h = at(r.P, r.km * q), t = heads(h), top = live ? 58 * u : tall ? 250 * u : 84 * u, base = H - (live ? 46 * u : tall ? 400 * u : 80 * u), inner = W - 2 * m;
-  const big = (s, x, y, size, w, c, right) => { s = String(s).toUpperCase(); size *= fk; g.font = `${FW} ${size}px ${F}`; const k = g.measureText(s).width; if (k > w) g.font = `${FW} ${size * w / k}px ${F}`; g.textAlign = right ? 'right' : 'left'; g.fillStyle = c; g.fillText(s, x, y); return Math.min(k, w); };
-  const small = (s, x, y, size, c, right, wt = 500, gap = .14, w = inner * .5) => { s = String(s).toUpperCase(); const wide = () => { g.font = `${wt} ${size}px ${T}`; return [...s].reduce((a, ch) => a + g.measureText(ch).width + size * gap, -size * gap); }; let k = wide(); if (k > w) { size *= w / k; k = wide(); } g.textAlign = 'left'; g.fillStyle = c; let z = right ? x - k : x; for (const ch of s) { g.fillText(ch, z, y); z += g.measureText(ch).width + size * gap; } return k; };
-  const ticks = (x, y, w, z, c) => { const l = 18 * u; g.strokeStyle = c; g.lineWidth = 2.4 * u; g.beginPath(); for (const [a, b, i, j] of [[x, y, 1, 1], [x + w, y, -1, 1], [x, y + z, 1, -1], [x + w, y + z, -1, -1]]) { g.moveTo(a + l * i, b); g.lineTo(a, b); g.lineTo(a, b + l * j); } g.stroke(); };
-  g.textBaseline = 'alphabetic'; g.globalAlpha = 1;
-  let s = g.createRadialGradient(W / 2, H / 2, Math.min(W, H) * .35, W / 2, H / 2, Math.hypot(W, H) * .56); s.addColorStop(0, '#0000'); s.addColorStop(1, '#0a0803a0'); g.fillStyle = s; g.fillRect(0, 0, W, H);
-  s = g.createLinearGradient(0, 0, 0, top + 230 * v); s.addColorStop(0, '#0c0a05b0'); s.addColorStop(1, '#0c0a0500'); g.fillStyle = s; g.fillRect(0, 0, W, top + 230 * v);
+  const r = route, tall = H > W, u = live ? clamp(W / 930, .42, .62) : Math.min(W, H) / 1080, m = (live ? 34 : 60) * u, v = opt.size / 100 * u, [ff, FW, fk] = fontOf(), F = `"${ff}","Arial Narrow",sans-serif`, [t1, t2] = SMALLS[opt.small] || SMALLS.tech, T1 = `"${t1}",Saira,sans-serif`, T2 = `"${t2}",Saira,sans-serif`, C = opt.text, dim = '#d8d1c2a8', layout = LAYOUTS[opt.layout] ? opt.layout : 'a';
+  const h = at(r.P, r.km * q), t = heads(h), top = live ? 50 * u : tall ? 250 * u : 84 * u, base = H - (live ? 40 * u : tall ? 400 * u : 80 * u), inner = W - 2 * m, day = t.day || t.drive;
+  // side: 0 = left, 1 = right, 2 = centre
+  const big = (s, x, y, size, w, c, side = 0) => { s = String(s).toUpperCase(); size *= fk; g.font = `${FW} ${size}px ${F}`; const k = g.measureText(s).width; if (k > w) g.font = `${FW} ${size * w / k}px ${F}`; g.textAlign = ['left', 'right', 'center'][side]; g.fillStyle = c; g.fillText(s, x, y); return Math.min(k, w); };
+  const bigW = (s, size) => { g.font = `${FW} ${size * fk}px ${F}`; return g.measureText(String(s).toUpperCase()).width; };
+  const wide = (s, size, gap, f, wt) => { g.font = `${wt} ${size}px ${f}`; return [...s].reduce((a, ch) => a + g.measureText(ch).width + size * gap, -size * gap); };
+  const small = (s, x, y, size, c, { side = 0, gap = .14, w = inner * .5, f = T1, wt = 500 } = {}) => { s = String(s).toUpperCase(); let k = wide(s, size, gap, f, wt); if (k > w) { size *= w / k; k = wide(s, size, gap, f, wt); } g.textAlign = 'left'; g.fillStyle = c; let z = side === 1 ? x - k : side === 2 ? x - k / 2 : x; for (const ch of s) { g.fillText(ch, z, y); z += g.measureText(ch).width + size * gap; } return k; };
+  const ticks = (x, y, w, z, c) => { const l = 15 * u; g.strokeStyle = c; g.lineWidth = 2.2 * u; g.beginPath(); for (const [a, b, i, j] of [[x, y, 1, 1], [x + w, y, -1, 1], [x, y + z, 1, -1], [x + w, y + z, -1, -1]]) { g.moveTo(a + l * i, b); g.lineTo(a, b); g.lineTo(a, b + l * j); } g.stroke(); };
+  const shade = (y0, y1, a, b) => { const s = g.createLinearGradient(0, y0, 0, y1); s.addColorStop(0, a); s.addColorStop(1, b); g.fillStyle = s; g.fillRect(0, Math.min(y0, y1), W, Math.abs(y1 - y0)); };
+  g.textBaseline = 'alphabetic'; g.globalAlpha = 1; g.shadowBlur = 0;
+  const s = g.createRadialGradient(W / 2, H / 2, Math.min(W, H) * .35, W / 2, H / 2, Math.hypot(W, H) * .56); s.addColorStop(0, '#0000'); s.addColorStop(1, '#0a0803a0'); g.fillStyle = s; g.fillRect(0, 0, W, H);
+  shade(0, top + 230 * v, '#0c0a05b8', '#0c0a0500'); if (layout !== 'a') shade(H, base - 420 * u, '#0c0a05e0', '#0c0a0500');
   if (fade && !live) { g.globalAlpha = .3 * fade; g.fillStyle = '#0c0a05'; g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
-  if (fade < 1) { // header
-    g.globalAlpha = 1 - fade; small(opt.title, m, top, 27 * v, ROAD); big(t.day || t.drive, m, top + 92 * v, 104 * v, inner * .52, C); if (t.when) small(t.when, m, top + 134 * v, 26 * v, dim, false, 500, .1);
-    if (t.land) { small('Location', W - m, top, 27 * v, ROAD, true); big(t.land, W - m, top + 92 * v, 84 * v, inner * .42, C, true); }
-    let share = 0; for (let i = -3; i <= 3; i++) if (r.P[locate(r.P, clamp(h.km + i * r.km / DUR() * .12, 0, r.km))].o) share++; share /= 7;
-    if (share > 0) { g.globalAlpha = share * (1 - fade); const f = 27 * v; g.font = `600 ${f}px ${T}`; const w = [...'OFF-ROAD'].reduce((a, ch) => a + g.measureText(ch).width + f * .16, 0) + 66 * v, x = W - m - w, y = top + 112 * v, z = 50 * v; g.fillStyle = '#0c0b08d0'; g.fillRect(x, y, w, z); g.fillStyle = ROAD; g.fillRect(x, y, 5 * u, z); g.beginPath(); g.arc(x + 30 * v, y + z / 2, 7 * v, 0, 7); g.fill(); small('Off-road', x + 50 * v, y + 35 * v, f, C, false, 600, .16); }
+  let share = 0; for (let i = -3; i <= 3; i++) if (r.P[locate(r.P, clamp(h.km + i * r.km / DUR() * .12, 0, r.km))].o) share++; share /= 7;
+  const drive = 1 - fade, cells = fade > .5 ? totals() : figures(h), n = cells.length, k = q < 1 ? card(h) : null, ka = k ? smooth(0, .1, k.life) * (1 - smooth(.86, 1, k.life)) : 0, sub = k ? k.sub.length > 34 ? k.sub.slice(0, 33) + '…' : k.sub : '', ca = fade > 0 && fade < 1 ? Math.abs(fade - .5) * 2 : 1;
+  const name = (x, y, size, side = 0, w = inner * .5) => { const [one, ...more] = opt.title.trim().split(/\s+/), rest = more.join(' '), a = wide(one.toUpperCase(), size, .16, T1, 500), b = rest ? wide(rest.toUpperCase(), size, .16, T1, 500) + size * .7 : 0, f = Math.min(1, w / (a + b || 1)), x0 = side === 1 ? x - (a + b) * f : side === 2 ? x - (a + b) * f / 2 : x; small(one, x0, y, size * f, ROAD, { gap: .16, w: 1e9 }); if (rest) small(rest, x0 + (a + size * .7) * f, y, size * f, C, { gap: .16, w: 1e9 }); };
+  const profile = (x, y, w, z, { line, dash } = {}) => { // height, filled as far as the pin
+    let ty = y + z / 2;
+    if (r.hasEle) { const Q = r.prof2 ||= Array.from({ length: 240 }, (_, i) => at(r.P, r.km * i / 239)), es = Q.map(x => x.e), lo = Math.min(...es), hi = Math.max(...es, lo + 20), Y = e => y + z * (1 - .1 - .9 * (e - lo) / (hi - lo)); ty = Y(h.e);
+      const trace = shut => { g.beginPath(); if (shut) g.moveTo(x, y + z); Q.forEach((p, i) => g[i || shut ? 'lineTo' : 'moveTo'](x + w * i / 239, Y(p.e))); if (shut) g.lineTo(x + w, y + z); }, part = (a, b, fn) => { g.save(); g.beginPath(); g.rect(x + w * a, y - 6 * u, w * (b - a), z + 6 * u); g.clip(); fn(); g.restore(); };
+      const fill = c => { trace(true); if (line) { const s = g.createLinearGradient(0, y, 0, y + z); s.addColorStop(0, c); s.addColorStop(1, c.slice(0, 7) + '10'); g.fillStyle = s; } else g.fillStyle = c; g.fill(); if (line) { trace(); g.lineWidth = 3 * u; g.strokeStyle = c.slice(0, 7); g.lineJoin = 'round'; g.stroke(); } };
+      part(0, q, () => fill(line ? ROAD + '70' : ROAD + 'b0')); part(q, 1, () => { g.globalAlpha *= line ? .45 : 1; fill(line ? '#ffffff30' : '#ffffff1f'); });
+    } else { g.fillStyle = '#ffffff30'; g.fillRect(x, ty - 2.5 * u, w, 5 * u); g.fillStyle = ROAD; g.fillRect(x, ty - 2.5 * u, w * q, 5 * u); }
+    if (dash) { g.strokeStyle = '#ffffff3a'; g.lineWidth = 1.2 * u; g.setLineDash([5 * u, 5 * u]); g.beginPath(); g.moveTo(x, y + z * .74); g.lineTo(x + w, y + z * .74); g.stroke(); g.setLineDash([]); }
+    g.fillStyle = '#fff'; g.fillRect(x + w * q - 1.1 * u, y - 8 * u, 2.2 * u, z + 8 * u); g.beginPath(); g.arc(x + w * q, ty, 5 * u, 0, 7); g.fill();
+  };
+  const soft = on => { g.shadowColor = on ? '#000c' : '#0000'; g.shadowBlur = on ? 10 * u : 0; };
+
+  if (layout === 'a') { // ---- Expedition: small technical text, thin panel, corner marks
+    if (drive > 0) { g.globalAlpha = drive; name(m, top, 27 * v); big(day, m, top + 80 * v, 92 * v, inner * .55, C); if (t.when) small(t.when, m, top + 118 * v, 26 * v, dim, { gap: .06 });
+      if (t.land) { small('Location', W - m, top, 25 * v, ROAD, { side: 1, gap: .2 }); big(t.land, W - m, top + 72 * v, 72 * v, inner * .42, C, 1); }
+      if (share > 0) { g.globalAlpha = share * drive; const f = 23 * v, w = wide('OFF-ROAD', f, .16, T2, 600) + 62 * v, x = W - m - w, y = top + 94 * v, z = 44 * v; g.fillStyle = '#12100bd0'; g.fillRect(x, y, w, z); g.fillStyle = ROAD; g.fillRect(x, y, 5 * u, z); g.beginPath(); g.arc(x + 28 * v, y + z / 2, 6 * v, 0, 7); g.fill(); small('Off-road', x + 48 * v, y + 30.5 * v, f, C, { f: T2, wt: 600, gap: .16, w: 1e9 }); } }
+    if (fade > 0) { g.globalAlpha = fade; small('The whole route', m, top, 25 * v, ROAD, { gap: .2 }); big(opt.title, m, top + 80 * v, 92 * v, inner, C); small(subtitle(), m, top + 118 * v, 25 * v, dim, { gap: .06, w: inner }); }
+    if (ka) { g.globalAlpha = ka; const y = top + 160 * v, z = 102 * v, w = Math.min(inner - 150 * v, Math.max(bigW(k.name, 56 * v), sub ? wide(sub.toUpperCase(), 21 * v, .12, T2, 600) : 0)), all = z + w + 42 * v; g.fillStyle = '#14110bdc'; g.fillRect(m, y, all, z); g.globalAlpha = ka * .16; g.fillStyle = ROAD; g.fillRect(m, y, z, z); g.globalAlpha = ka; icon(g, k.kind, m + z / 2, y + z / 2, 23 * v, ROAD); ticks(m, y, all, z, ROAD + 'a0'); big(k.name, m + z + 20 * v, y + (sub ? 57 : 71) * v, 56 * v, w + 1, C); if (sub) small(sub, m + z + 20 * v, y + 85 * v, 21 * v, ROAD, { f: T2, wt: 600, gap: .12, w: w + 1 }); }
+    const pad = 22 * u, gh = 54 * u, ph = pad + gh + (n ? 88 * v + pad * .5 : pad), y = base - ph, gx = m + pad, gw = inner - 2 * pad; g.globalAlpha = 1; g.fillStyle = '#12100bc8'; g.fillRect(m, y, inner, ph); ticks(m, y, inner, ph, ROAD + 'a0'); profile(gx, y + pad, gw, gh, { dash: true }); g.globalAlpha = ca;
+    cells.forEach(([val, label, blue], i) => { const end = n > 1 && i === n - 1, x = end ? gx + gw : gx + gw * i / Math.max(n - (n > 2 ? .45 : 0), 1), w = gw / n - 10 * u, side = end ? 1 : 0; small(label, x, y + pad + gh + 30 * v, 20 * v, blue ? SAND : ROAD, { side, gap: .13, w }); big(val, x, y + pad + gh + 79 * v, 54 * v, w, C, side); });
+  } else if (layout === 'b') { // ---- Clean: no boxes, distance leads
+    soft(true);
+    if (drive > 0) { g.globalAlpha = drive; big(t.land || opt.title, m, top + 44 * v, 92 * v, inner * .7, C); small([t.day, t.when].filter(Boolean).join('  ·  ') || t.drive, m, top + 88 * v, 27 * v, C, { gap: .08, w: inner });
+      if (share > 0) { g.globalAlpha = share * drive; const w = wide('OFF-ROAD', 25 * v, .14, T2, 600); g.fillStyle = SAND; g.beginPath(); g.arc(W - m - w - 20 * v, top + 10 * v, 7 * v, 0, 7); g.fill(); small('Off-road', W - m, top + 19 * v, 25 * v, SAND, { side: 1, f: T2, wt: 600, w: 1e9 }); } }
+    if (fade > 0) { g.globalAlpha = fade; big(opt.title, m, top + 44 * v, 92 * v, inner, C); small(subtitle(), m, top + 88 * v, 26 * v, C, { gap: .06, w: inner }); }
+    if (ka) { g.globalAlpha = ka; const y = top + 176 * v; g.strokeStyle = ROAD; g.lineWidth = 3 * u; g.beginPath(); g.arc(m + 38 * v, y, 36 * v, 0, 7); g.stroke(); icon(g, k.kind, m + 38 * v, y, 18 * v, ROAD); big(k.name, m + 94 * v, y + (sub ? 8 : 21) * v, 60 * v, inner - 100 * v, C); if (sub) small(sub, m + 94 * v, y + 38 * v, 23 * v, ROAD, { f: T2, wt: 600, w: inner - 100 * v }); }
+    g.globalAlpha = 1; const gh = 70 * u; soft(false); profile(m, base - gh, inner, gh, { line: true }); soft(true); g.globalAlpha = ca;
+    const y = base - gh - 28 * u; let x = W - m; cells.slice(1).reverse().forEach(([val, label, blue]) => { const w = Math.max(bigW(val, 52 * v), wide(label.toUpperCase(), 21 * v, .1, T1, 500)); big(val, x, y, 52 * v, inner * .3, C, 1); small(label, x, y - 50 * v, 21 * v, blue ? SAND : dim, { side: 1, gap: .1 }); x -= w + 36 * v; });
+    if (n) { big(cells[0][0], m, y, 118 * v, inner * .46, C); small(cells[0][1], m, y - 98 * v, 21 * v, dim, { gap: .1 }); } soft(false);
+  } else { // ---- Bold: centred, large day, height across the full width
+    const X = W / 2; soft(true);
+    if (drive > 0) { g.globalAlpha = drive; name(X, top - 2 * v, 27 * v, 2, inner * .8); big(day, X, top + 146 * v, 168 * v, inner * .9, C, 2); small([t.land, t.when].filter(Boolean).join('  ·  '), X, top + 188 * v, 27 * v, C, { side: 2, gap: .08, w: inner });
+      if (share > 0) { g.globalAlpha = share * drive; const w = wide('OFF-ROAD', 24 * v, .14, T2, 600) + 44 * v; soft(false); g.fillStyle = SAND; g.beginPath(); g.roundRect(X - w / 2, top + 210 * v, w, 42 * v, 21 * v); g.fill(); small('Off-road', X, top + 239.5 * v, 24 * v, '#0b1418', { side: 2, f: T2, wt: 600, w: 1e9 }); soft(true); } }
+    if (fade > 0) { g.globalAlpha = fade; small('The whole route', X, top - 2 * v, 26 * v, ROAD, { side: 2, gap: .2 }); big(opt.title, X, top + 136 * v, 150 * v, inner, C, 2); small(subtitle(), X, top + 184 * v, 26 * v, C, { side: 2, gap: .06, w: inner }); }
+    if (ka) { g.globalAlpha = ka; soft(false); const z = 96 * v, w = Math.min(inner - 130 * v, Math.max(bigW(k.name, 58 * v), sub ? wide(sub.toUpperCase(), 21 * v, .1, T2, 600) : 0)), all = z + w + 34 * v, x = X - all / 2, y = top + 276 * v; g.fillStyle = ROAD; g.beginPath(); g.roundRect(x, y, all, z, 10 * u); g.fill(); icon(g, k.kind, x + z / 2, y + z / 2, 24 * v, '#1a1408'); big(k.name, x + z + 4 * v, y + (sub ? 56 : 68) * v, 58 * v, w + 1, '#1a1408'); if (sub) small(sub, x + z + 4 * v, y + 82 * v, 21 * v, '#1a1408', { f: T2, wt: 600, gap: .1, w: w + 1 }); soft(true); }
+    g.globalAlpha = 1; const gh = 104 * u; soft(false); profile(0, base - gh, W, gh, { line: true }); soft(true); g.globalAlpha = ca; const cw = inner / (n || 1), y = base - gh - 34 * u;
+    cells.forEach(([val, label, blue], i) => { const x = m + cw * (i + .5); big(val, x, y, 84 * v, cw - 20 * u, C, 2); small(label, x, y - 76 * v, 22 * v, blue ? SAND : ROAD, { side: 2, gap: .12, w: cw - 20 * u }); if (i) { g.fillStyle = '#ffffff40'; g.fillRect(m + cw * i, y - 92 * v, 1.6 * u, 92 * v); } }); soft(false);
   }
-  if (fade > 0) { g.globalAlpha = fade; small('The whole route', m, top, 27 * v, ROAD); big(opt.title, m, top + 92 * v, 104 * v, inner * (live && W < 500 ? .8 : 1), C); small(subtitle(), m, top + 134 * v, 26 * v, dim, false, 500, .06, inner); }
-  const k = q < 1 ? card(h) : null;
-  if (k) { // place card
-    const a = smooth(0, .1, k.life) * (1 - smooth(.86, 1, k.life)), y = top + 184 * v, z = 118 * v, sub = k.sub.length > 34 ? k.sub.slice(0, 33) + '…' : k.sub; g.globalAlpha = a; g.font = `${FW} ${66 * v * fk}px ${F}`;
-    let w = g.measureText(k.name.toUpperCase()).width; g.font = `500 ${23 * v}px ${T}`; w = Math.min(inner - 170 * v, Math.max(w, sub ? [...sub.toUpperCase()].reduce((b, ch) => b + g.measureText(ch).width + 23 * v * .14, 0) : 0));
-    const full = w + 166 * v; g.fillStyle = '#100e09dc'; g.fillRect(m, y, full, z); g.save(); g.globalAlpha = a * .13; g.fillStyle = ROAD; g.fillRect(m, y, z, z); g.restore(); icon(g, k.kind, m + z / 2, y + z / 2, 30 * v, ROAD); ticks(m, y, full, z, ROAD + '99');
-    big(k.name, m + z + 24 * v, y + (sub ? 67 : 82) * v, 66 * v, w + 1, C); if (sub) small(sub, m + z + 24 * v, y + 100 * v, 23 * v, ROAD, false, 500, .14, w + 1);
-  }
-  // Height panel
-  g.globalAlpha = 1; const cells = fade > .5 ? totals() : figures(h), any = cells.length > 0, gh = 78 * u, pad = 24 * u, ph = pad * 2 + gh + (any ? 104 * v : 0), py = base - ph, gx = m + pad, gw = inner - 2 * pad, gy = py + pad;
-  g.fillStyle = '#100e09c4'; g.fillRect(m, py, inner, ph); ticks(m, py, inner, ph, ROAD + '99');
-  let ty = gy + gh / 2;
-  if (r.hasEle) { const n = 240, Q = r.prof2 ||= Array.from({ length: n }, (_, i) => at(r.P, r.km * i / (n - 1))), es = Q.map(x => x.e), lo = Math.min(...es), hi = Math.max(...es, lo + 20), Y = e => gy + gh * (1 - .06 - .94 * (e - lo) / (hi - lo)); ty = Y(h.e);
-    const area = c => { g.fillStyle = c; g.beginPath(); g.moveTo(gx, gy + gh); Q.forEach((x, i) => g.lineTo(gx + gw * i / (n - 1), Y(x.e))); g.lineTo(gx + gw, gy + gh); g.fill(); };
-    area('#ffffff26'); g.save(); g.beginPath(); g.rect(gx, gy - 2, gw * q, gh + 4); g.clip(); area(ROAD + 'b8'); g.restore(); }
-  else { g.fillStyle = '#ffffff30'; g.fillRect(gx, ty - 3 * u, gw, 6 * u); g.fillStyle = ROAD; g.fillRect(gx, ty - 3 * u, gw * q, 6 * u); }
-  g.fillStyle = '#fff'; g.fillRect(gx + gw * q - 1.2 * u, gy - 8 * u, 2.4 * u, gh + 8 * u); g.beginPath(); g.arc(gx + gw * q, ty, 5.5 * u, 0, 7); g.fill();
-  g.globalAlpha = fade > 0 && fade < 1 ? Math.abs(fade - .5) * 2 : 1;
-  cells.forEach(([val, name, blue], i) => { const n = cells.length, end = n > 1 && i === n - 1, x = end ? gx + gw : gx + gw * i / n, w = gw / n - 14 * u; small(name, x, gy + gh + 42 * v, 21 * v, blue ? SAND : ROAD, end, 600, .12, w); big(val, x, gy + gh + 98 * v, 60 * v, w, C, end); });
-  g.globalAlpha = 1; g.font = `400 ${live ? 10 : 20 * u}px ${T}`; g.textAlign = 'left'; g.fillStyle = '#ffffff90'; g.fillText(CREDIT, m, base + (live ? 14 : 34 * u));
+  g.globalAlpha = 1; g.font = `400 ${live ? 9.5 : 19 * u}px Saira,sans-serif`; g.textAlign = 'left'; g.fillStyle = '#ffffff80'; g.fillText(CREDIT, m, base + (live ? 13 : 32 * u));
 }
 async function pick(W, H, fps) {
   if (!('VideoEncoder' in window)) return null;
@@ -414,7 +441,7 @@ async function makeVideo() {
   try {
     const found = await pick(W, H, fps); if (!found) throw Error('This browser cannot make videos. Use Safari on iOS 16.4 or later, or Chrome.');
     const [conf, codec] = found; try { lock = await navigator.wakeLock?.request('screen'); } catch {}
-    await Promise.all([`${fontOf()[1]} 80px "${fontOf()[0]}"`, '500 30px Saira', '600 30px Saira'].map(f => document.fonts.load(f))).catch(() => {});
+    await Promise.all([`${fontOf()[1]} 80px "${fontOf()[0]}"`, ...smallFonts()].map(f => document.fonts.load(f))).catch(() => {});
     box = mk('div'); box.id = 'xmap'; const S = 2.5; box.style.width = W / S + 'px'; box.style.height = H / S + 'px'; document.body.append(box);
     m2 = newMap(box, { interactive: false, preserveDrawingBuffer: true, pixelRatio: S, maxCanvasSize: [4096, 4096] }); await ready(m2); setLook(m2); setTerrain(m2); fill(m2);
     const c = plan(m2, DUR(), H > W ? { top: 210, bottom: 270, left: 44, right: 44 } : { top: 90, bottom: 90, left: 40, right: 40 });
