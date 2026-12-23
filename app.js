@@ -17,7 +17,7 @@ let ROAD, SAND; const shows = k => !opt.hide.includes(k), fontOf = () => FONTS[o
 const SHAPES = { reel: ['Reel 9:16', 1080, 1920], square: ['Square 1:1', 1080, 1080], wide: ['Wide 16:9', 1920, 1080] };
 const CAMS = { above: 'Above', flight: 'Flight', follow: 'Low behind', whole: 'Whole route' };
 const saved = read(); if (saved.v !== 3) for (const k of ['cam', 'look', 'line', ...Object.keys(STYLE)]) delete saved[k]; // version 3 starts everyone on the new style
-const opt = Object.assign({ title: 'Saudi Odyssey', cam: 'above', look: 'dusk', shape: 'reel', dur: 60, d3: true, line: 'surface' }, STYLE, saved, { v: 3 }); if (!Array.isArray(opt.hide)) opt.hide = [];
+const opt = Object.assign({ title: 'Saudi Odyssey', cam: 'above', look: 'dusk', shape: 'reel', dur: 60, d3: true, line: 'surface', zoom: 0, steady: true }, STYLE, saved, { v: 3 }); if (!Array.isArray(opt.hide)) opt.hide = [];
 if (!LOOKS[opt.look]) opt.look = 'dusk'; ROAD = opt.road; SAND = opt.sand;
 function read() { try { return JSON.parse(localStorage.odyssey || '{}'); } catch { return {}; } }
 function keep() { try { localStorage.odyssey = JSON.stringify(opt); } catch {} }
@@ -56,6 +56,12 @@ const pickAt = (a, q) => { const x = clamp(q, 0, 1) * N, i = Math.min(N - 1, Mat
 function qAt(time) { const c = route.clock; let lo = 0, hi = N; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (c[m] <= time) lo = m; else hi = m; } return time >= 1 ? 1 : (lo + (time - c[lo]) / (c[hi] - c[lo] || 1)) / N; }
 const RAMP = [[255, 46, 136], [255, 225, 74], [47, 243, 255]];
 function colour(f) { f = clamp(f, 0, 1) * 2; const i = Math.min(1, Math.floor(f)), k = f - i; return `rgb(${RAMP[i].map((c, j) => Math.round(c + (RAMP[i + 1][j] - c) * k))})`; }
+function cleanHeight(d) { // drop sudden false heights: more than 60 m plus 180 m for each kilometre
+  if (!d.hasEle || d.cleaned) return; d.cleaned = true; const P = d.pts, first = P.slice(0, 25).map(q => q.e).filter(e => e != null).sort((a, b) => a - b); let good = -1, e0 = first[first.length >> 1] ?? 0, k0 = P[0].km;
+  P.forEach((q, i) => { if (q.e == null || Math.abs(q.e - e0) > 60 + 180 * (q.km - k0)) return; for (let j = good + 1; j < i; j++) P[j].e = good < 0 ? q.e : e0 + (q.e - e0) * (P[j].km - k0) / (q.km - k0 || 1); good = i; e0 = q.e; k0 = q.km; });
+  for (let j = good + 1; j < P.length; j++) P[j].e = e0;
+  let ref = P[0].e; d.climb = 0; d.high = P.reduce((m, q) => Math.max(m, q.e), -1e9); for (const q of P) { if (q.brk) ref = q.e; else if (q.e - ref >= 5) { d.climb += q.e - ref; ref = q.e; } else if (q.e < ref) ref = q.e; }
+}
 function surface(d) { // off-road: set by hand, or a mean moving speed under 55 km/h across 5 km
   const s = d.surf || 'auto', P = d.pts; if (s !== 'auto' || !d.timed) return P.forEach(q => q.o = s === 'off');
   const sum = [0]; for (let i = 1; i < P.length; i++) sum[i] = sum[i - 1] + (P[i].v || 0) * (P[i].km - P[i - 1].km);
@@ -73,7 +79,7 @@ const PACE = 3.5; // an off-road kilometre gets this much more screen time than 
 const dayOf = t => Math.floor((t + 108e5) / 864e5); // Saudi calendar day
 function makeRoute() {
   const on = order(shown().filter(d => d.on)); if (!on.length) { route = null; return; }
-  on.forEach(surface); const { P, km } = join(on), timed = on.every(d => d.timed), hasEle = on.every(d => d.hasEle);
+  on.forEach(cleanHeight); on.forEach(surface); const { P, km } = join(on), timed = on.every(d => d.timed), hasEle = on.every(d => d.hasEle);
   const vs = P.map(q => q.v || 0).sort((a, b) => a - b), vmax = timed ? Math.max(10, Math.ceil(vs[Math.floor(vs.length * .95)] / 10) * 10) : 0;
   const bySpeed = opt.line === 'speed' && timed, bin = i => !bySpeed ? (P[i].o ? 1 : 0) : Math.round(clamp((P[i].v || 0) / vmax, 0, 1) * 7);
   const feats = [], maxLen = Math.max(4, P.length / 120); let s = 0;
@@ -152,9 +158,20 @@ function fill(map) {
   set('spots', [...r.cards, ...r.loose].map(c => point(c)));
   for (const id of map._pins || []) map.removeImage(id); map._pins = r.cards.map(c => { const id = 'w' + map._imgs++; map.addImage(id, pinImage(c), { pixelRatio: 3 }); return id; });
 }
+// Esri shows different photos at different zoom levels. This layer keeps one level for the whole drive.
+function lockTiles(map, L) {
+  if (map._L === L) return; map._L = L; if (map.getLayer('lock')) { map.removeLayer('lock'); map.removeSource('lock'); } if (L == null) return;
+  map.addSource('lock', { type: 'raster', tiles: [TILES], tileSize: 256, minzoom: L, maxzoom: L }); map.addLayer({ id: 'lock', type: 'raster', source: 'lock', paint: { 'raster-fade-duration': 0, 'raster-opacity': ['interpolate', ['linear'], ['zoom'], L - 1.5, 0, L - 1.38, 1] } }, 'tint'); setLook(map);
+}
+let ahead = 0;
+function loadAhead(c, from) { // ask for the next map images before the route reaches them
+  const id = ++ahead, L = c.L, seen = new Set(), list = []; if (L == null) return; const n = 2 ** L;
+  for (let i = Math.floor(from * N); i <= N && list.length < 500; i += 2) { const x = Math.floor((c.lon[i] + 180) / 360 * n), a = c.la[i] * Math.PI / 180, y = Math.floor((1 - Math.log(Math.tan(a) + 1 / Math.cos(a)) / Math.PI) / 2 * n); for (let u = -1; u <= 1; u++) for (let v = -2; v <= 2; v++) { const k = `${y + v}/${x + u}`; if (!seen.has(k)) { seen.add(k); list.push(k); } } }
+  const next = async () => { while (list.length && id === ahead) { try { await (await fetch(TILES.replace('{z}', L).replace('{y}/{x}', list.shift()))).arrayBuffer(); } catch { return; } } }; for (let i = 0; i < 5; i++) next();
+}
 function setLook(map) {
-  const L = LOOKS[opt.look], g = opt.glow > 0, w = +opt.width; for (const k in L.paint) map.setPaintProperty('sat', k, L.paint[k]);
-  map.setPaintProperty('sat', 'raster-brightness-max', 1 - .8 * opt.dark / 100); map.setPaintProperty('tint', 'background-opacity', L.tint || 0); map.setPaintProperty('all', 'line-opacity', L.tint ? .16 : .5);
+  const L = LOOKS[opt.look], g = opt.glow > 0, w = +opt.width; for (const id of map.getLayer('lock') ? ['sat', 'lock'] : ['sat']) { for (const k in L.paint) map.setPaintProperty(id, k, L.paint[k]); map.setPaintProperty(id, 'raster-brightness-max', 1 - .8 * opt.dark / 100); }
+  map.setPaintProperty('tint', 'background-opacity', L.tint || 0); map.setPaintProperty('all', 'line-opacity', L.tint ? .16 : .5);
   const o = g ? opt.glow / 100 : .45; map.setPaintProperty('live0', 'line-opacity', o); map.setPaintProperty('done0', 'line-opacity', ['case', ['boolean', ['feature-state', 'on'], false], o, 0]);
   for (const id of ['done0', 'live0']) { map.setPaintProperty(id, 'line-color', g ? ['get', 'c'] : '#000'); map.setPaintProperty(id, 'line-width', g ? w + 11 : w + 3.5); map.setPaintProperty(id, 'line-blur', g ? 10 : 0); }
   for (const id of ['done', 'live']) map.setPaintProperty(id, 'line-width', w);
@@ -166,13 +183,14 @@ function setTerrain(map) { map.setTerrain(opt.d3 ? { source: 'dem', exaggeration
 function plan(map, dur, pad) {
   const r = route, el = map.getContainer(), W = el.clientWidth, w = Math.min(W, el.clientHeight * .8);
   const c = map.cameraForBounds(r.box, { padding: pad, bearing: 0, pitch: 0, maxZoom: 15 }) || { center: { lng: r.box[0][0], lat: r.box[0][1] }, zoom: 5 };
-  const fast = Math.min(...r.rate), views = r.rate.map(k => clamp(r.km / dur * k / .28, 1.2, 420)), view = clamp(r.km / dur * fast / .28, 1.2, 420), lat = (r.box[0][1] + r.box[1][1]) / 2;
-  const zoom = blur(views.map(v => Math.max(c.zoom + .4, Math.log2(40075.016 * Math.cos(lat * Math.PI / 180) * w / (512 * v)))), N / 60);
+  const still = opt.steady, grow = 2 ** -opt.zoom, fast = still ? 1 : Math.min(...r.rate), views = r.rate.map(k => clamp(r.km / dur * (still ? 1 : k) / .28, 1.2, 420) * grow), view = clamp(r.km / dur * fast / .28, 1.2, 420) * grow, lat = (r.box[0][1] + r.box[1][1]) / 2;
+  const zoom = blur(views.map(v => clamp(Math.log2(40075.016 * Math.cos(lat * Math.PI / 180) * w / (512 * v)), c.zoom, 16.5)), N / 60);
   const raw = Array.from({ length: N + 1 }, (_, i) => at(r.P, r.km * i / N)), sig = clamp(view * .16 / r.km * N, 1.5, N / 12);
   const lon = blur(raw.map(q => q.lon), sig), la = blur(raw.map(q => q.lat), sig), far = Math.max(2, Math.round(sig * 2)); let prev = 0;
   let br = lon.map((_, i) => { const a = Math.max(0, i - far), b = Math.min(N, i + far); let t = Math.atan2((lon[b] - lon[a]) * Math.cos(la[i] * Math.PI / 180), la[b] - la[a]) * 180 / Math.PI; while (t - prev > 180) t -= 360; while (t - prev < -180) t += 360; return prev = t; });
   br = blur(br, sig * 3);
-  return { over: { lon: c.center.lng, lat: c.center.lat, zoom: c.zoom }, zoom, lon, la, br, pitch: view > 120 ? 45 : 62 };
+  const L = still && opt.cam !== 'whole' ? Math.min(17, Math.floor(zoom[0] + 1.15)) : null; lockTiles(map, L);
+  return { L, over: { lon: c.center.lng, lat: c.center.lat, zoom: c.zoom }, zoom, lon, la, br, pitch: view > 120 ? 45 : still ? 54 : 62 };
 }
 function camera(c, q, mode) {
   const x = clamp(q, 0, 1) * N, i = Math.min(N - 1, Math.floor(x)), f = x - i, m = a => a[i] + (a[i + 1] - a[i]) * f;
@@ -282,9 +300,18 @@ async function addFiles(files) {
   if (n) try { rebuild(); } catch (e) { bad.push('The map could not draw this drive: ' + e.message); }
   say([n && `${n} drive${n > 1 ? 's' : ''} added.`, straight && `Files with points only: ${straight}. The app joins the points with straight lines.`, same && `${same} already in the list.`, ...bad].filter(Boolean), bad.length);
 }
+function setZoom(z) {
+  opt.zoom = clamp(Math.round(z * 2) / 2, -4, 4); keep(); $('zoom').value = opt.zoom; $('zoomval').textContent = opt.zoom > 0 ? `+${opt.zoom}` : opt.zoom || 'Standard'; if (!mapOK || !route) return;
+  if (opt.cam === 'whole') { opt.cam = 'above'; keep(); document.querySelectorAll('[name=cam]')[0].checked = true; } if (p < .2 || p > .84) p = .45; cams = plan(map, opt.dur, PAD()); show(true); if (playing) loadAhead(cams, p);
+}
+function zoomBox() {
+  const f = mk('div', 'seg'), l = mk('label', 'rng'), i = mk('input'), o = mk('output', '', opt.zoom > 0 ? `+${opt.zoom}` : opt.zoom || 'Standard'); o.id = 'zoomval'; i.id = 'zoom'; i.type = 'range'; i.min = -4; i.max = 4; i.step = .5; i.value = opt.zoom; i.oninput = () => setZoom(+i.value);
+  const t = mk('span', '', 'Zoom: wider to closer'); t.style.fontWeight = 600; l.append(t, o, i); f.append(l); return f;
+}
+$('zoomOut').onclick = () => setZoom(opt.zoom - .5); $('zoomIn').onclick = () => setZoom(opt.zoom + .5);
 function options() {
-  const seg = (key, legend, items) => { const f = mk('fieldset', 'seg'), d = mk('div'); f.append(mk('legend', '', legend), d); for (const [v, t] of items) { const l = mk('label'), i = mk('input'); i.type = 'radio'; i.name = key; i.checked = String(opt[key]) === String(v); i.onchange = () => { opt[key] = v; keep(); if (key === 'look') { const L = LOOKS[v]; Object.assign(opt, { glow: L.glow, dark: L.dark, width: L.width }); keep(); stylePanel(); } if (key === 'line') return rebuild(); if (mapOK) { if (key === 'look') setLook(map); if (route && (key === 'dur' || key === 'cam')) { cams = plan(map, opt.dur, PAD()); if (p > 0 && p < 1) show(true); } } }; l.append(i, mk('span', '', t)); d.append(l); } return f; };
-  $('opts').append(seg('cam', 'Camera', Object.entries(CAMS)), seg('look', 'Look', Object.entries(LOOKS).map(([k, v]) => [k, v.label])), seg('line', 'Line colour', [['surface', 'Road and off-road'], ['speed', 'Speed']]), seg('dur', 'Length', [[15, '15 s'], [30, '30 s'], [60, '60 s'], [90, '90 s']]), seg('shape', 'Shape', Object.entries(SHAPES).map(([k, v]) => [k, v[0]])));
+  const seg = (key, legend, items) => { const f = mk('fieldset', 'seg'), d = mk('div'); f.append(mk('legend', '', legend), d); for (const [v, t] of items) { const l = mk('label'), i = mk('input'); i.type = 'radio'; i.name = key; i.checked = String(opt[key]) === String(v); i.onchange = () => { opt[key] = v; keep(); if (key === 'look') { const L = LOOKS[v]; Object.assign(opt, { glow: L.glow, dark: L.dark, width: L.width }); keep(); stylePanel(); } if (key === 'line') return rebuild(); if (mapOK) { if (key === 'look') setLook(map); if (route && (key === 'dur' || key === 'cam' || key === 'steady')) { cams = plan(map, opt.dur, PAD()); if (p > 0 && p < 1) show(true); } } }; l.append(i, mk('span', '', t)); d.append(l); } return f; };
+  $('opts').append(seg('cam', 'Camera', Object.entries(CAMS)), zoomBox(), seg('steady', 'Zoom during the drive', [[true, 'Steady'], [false, 'Automatic']]), seg('look', 'Look', Object.entries(LOOKS).map(([k, v]) => [k, v.label])), seg('line', 'Line colour', [['surface', 'Road and off-road'], ['speed', 'Speed']]), seg('dur', 'Length', [[15, '15 s'], [30, '30 s'], [60, '60 s'], [90, '90 s']]), seg('shape', 'Shape', Object.entries(SHAPES).map(([k, v]) => [k, v[0]])));
 }
 let applied = '';
 function applyStyle(colours) {
@@ -307,7 +334,7 @@ function openStyle(on) { $('sheet').hidden = !on; $('styleBtn').setAttribute('ar
 $('styleBtn').onclick = () => openStyle($('sheet').hidden); $('styleClose').onclick = () => openStyle(false);
 $('styleReset').onclick = () => { const L = LOOKS[opt.look]; Object.assign(opt, STYLE, { hide: [], glow: L.glow, dark: L.dark, width: L.width }); stylePanel(); restyle(true); };
 function tick(t) { if (!playing) return; const dt = Math.min(.1, (t - last) / 1000); last = t; p = Math.min(1, p + dt / opt.dur * pickAt(route.rate, p)); if (p >= 1) playing = false; show(true); if (playing) requestAnimationFrame(tick); }
-$('play').onclick = () => { if (!route) return; if (!playing) { if (p >= 1) p = 0; playing = true; last = performance.now(); requestAnimationFrame(tick); } else playing = false; show(playing); };
+$('play').onclick = () => { if (!route) return; if (!playing) { if (p >= 1) p = 0; playing = true; if (cams) loadAhead(cams, p); last = performance.now(); requestAnimationFrame(tick); } else playing = false; show(playing); };
 const seek = e => { const b = $('chart').getBoundingClientRect(); p = clamp((e.clientX - b.left) / b.width, 0, 1); show(true); };
 $('chart').onpointerdown = e => { if (!route) return; playing = false; $('chart').setPointerCapture(e.pointerId); seek(e); }; $('chart').onpointermove = e => { if ($('chart').hasPointerCapture(e.pointerId)) seek(e); };
 $('chart').onkeydown = e => { const s = { ArrowRight: .01, ArrowUp: .01, ArrowLeft: -.01, ArrowDown: -.01 }[e.key]; if (s) { e.preventDefault(); playing = false; p = clamp(p + s, 0, 1); show(true); } };
