@@ -481,7 +481,7 @@ function overlay(g, W, H, q, fade, live) { // fade 0 = driving, 1 = the whole ro
     g.globalAlpha = 1; const gh = 104 * u; soft(false); profile(0, base - gh, W, gh, { line: true }); soft(true); g.globalAlpha = ca; const cw = inner / (n || 1), y = base - gh - 34 * u;
     cells.forEach(([val, label, blue], i) => { const x = m + cw * (i + .5); big(val, x, y, 84 * v, cw - 20 * u, C, 2); small(label, x, y - 76 * v, 22 * v, blue ? SAND : ROAD, { side: 2, gap: .12, w: cw - 20 * u }); if (i) { g.fillStyle = '#ffffff40'; g.fillRect(m + cw * i, y - 92 * v, 1.6 * u, 92 * v); } }); soft(false);
   }
-  g.globalAlpha = 1; g.font = `400 ${live ? 9.5 : 19 * u}px Saira,sans-serif`; g.textAlign = 'left'; g.fillStyle = '#ffffff80'; g.fillText(CREDIT, m, base + (live ? 13 : 32 * u));
+  g.globalAlpha = 1; g.font = `400 ${live ? 9.5 : 19 * u}px Saira,sans-serif`; g.textAlign = 'left'; g.fillStyle = '#ffffff80'; g.fillText(CREDIT, live ? 8 : 24 * u, H - (live ? 6 : 24 * u)); // bottom left corner of the frame
 }
 async function pick(W, H, fps) {
   if (!('VideoEncoder' in window)) return null;
