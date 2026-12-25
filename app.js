@@ -14,7 +14,7 @@ const FONT_LABELS = { bebas: 'Bebas', saira: 'Saira', oswald: 'Oswald', rajdhani
 const LAYOUTS = { a: 'Expedition', b: 'Clean', c: 'Bold' };
 // Small text: [labels, descriptions]
 const SMALLS = { tech: ['Share Tech Mono', 'Montserrat'], clean: ['Saira', 'Saira'], round: ['Montserrat', 'Montserrat'] }, SMALL_LABELS = { tech: 'Technical', clean: 'Clean', round: 'Round' };
-const SHOWS = { day: 'Day', date: 'Date and time', km: 'Distance', ele: 'Height', off: 'Off-road distance', places: 'Place names' };
+const SHOWS = { date: 'Date and time', km: 'Distance', ele: 'Height', off: 'Off-road distance', places: 'Place names' };
 const STYLE = { layout: 'a', small: 'tech', font: 'bebas', size: 100, text: '#f6f2e8', road: '#f2ac3c', sand: '#35c5f0', glow: 60, dark: 55, width: 2.8, hide: [] };
 let ROAD, SAND; const shows = k => !opt.hide.includes(k), fontOf = () => FONTS[opt.font] || FONTS.bebas;
 const SHAPES = { reel: ['Reel 9:16', 1080, 1920], square: ['Square 1:1', 1080, 1080], wide: ['Wide 16:9', 1920, 1080] };
@@ -117,11 +117,6 @@ function makeRoute() {
   // Countries. A crossing counts only after 10 km in the new country.
   let now = '', cand = '', since = 0; P.forEach(q => { const c = country(q); if (!c || c === now) { cand = ''; } else if (!now) now = c; else if (c !== cand) { cand = c; since = q.km; } else if (q.km - since > 10) { const z = at(P, since); cards.push({ km: since, name: 'Border crossing', sub: `${now} > ${c}`, kind: 'flag', lon: z.lon, lat: z.lat, border: c }); now = c; cand = ''; } q.c = now; });
   for (const b of cards.filter(c => c.border)) for (let i = locate(P, b.km); i < P.length && P[i].c !== b.border; i++) P[i].c = b.border;
-  // Nights. The date changes, and the drive was stopped for 3 hours or more.
-  for (let i = 1; i < P.length; i++) if (P[i].t && P[i - 1].t && P[i].t - P[i - 1].t > 108e5 && dayOf(P[i].t) > dayOf(P[i - 1].t)) {
-    const q = P[i - 1], near = cards.find(c => !c.border && Math.abs(c.km - q.km) < 5 && dist(c, q) < 3); if (near) cards.splice(cards.indexOf(near), 1);
-    cards.push({ km: q.km, name: `Night ${dayOf(q.t) - dayOf(first) + 1}`, sub: near ? near.name : q.c, kind: 'camp', lon: q.lon, lat: q.lat });
-  }
   for (const c of cards) c.key = c.border ? 'border:' + c.sub : /^Night \d+$/.test(c.name) && c.kind === 'camp' && !c.sym ? `night:${c.lat.toFixed(2)},${c.lon.toFixed(2)}` : `file:${c.name}:${c.lat.toFixed(3)}`;
   const every = cards.splice(0), starts = {}; { let k = 0; for (const d of on) { starts[d.id] = [k, d.km]; k += d.km; } }
   for (const o of own) { const s = starts[o.drive]; let k = s ? s[0] + clamp(o.at, 0, s[1]) : null; if (k == null) { const q = passes(o, { P, km })[0]; if (q && q.far <= 40) k = q.km; } if (k != null) every.push({ km: k, name: o.name, sub: o.sub || '', kind: o.kind, lon: o.lon, lat: o.lat, key: 'own:' + o.id, own: o }); }
@@ -259,7 +254,7 @@ const offAt = h => route.off[h.i] + (route.P[h.i + 1]?.o && !route.P[h.i + 1].br
 const isOff = h => !!(route.P[h.i + 1] || route.P[h.i]).o;
 function heads(h) { // day, date line, drive name
   let k = 0, d = route.on[0]; for (const x of route.on) { d = x; if (h.km <= (k += x.km)) break; }
-  return { day: h.t && shows('day') ? `Day ${String(dayOf(h.t) - dayOf(route.first) + 1).padStart(2, '0')}` : '', when: h.t && shows('date') ? `${fDate(h.t)}  ·  ${fTime(h.t)}` : '', drive: d.name, land: (route.P[h.i + 1] || route.P[h.i]).c || '' };
+  return { when: h.t && shows('date') ? `${fDate(h.t)}  ·  ${fTime(h.t)}` : '', drive: d.name, land: (route.P[h.i + 1] || route.P[h.i]).c || '' };
 }
 const card = h => { if (!shows('places')) return null; const c = route.cards.findLast(c => c.km <= h.km); if (!c) return null; const life = (pickAt(route.clock, h.km / route.km) - pickAt(route.clock, c.km / route.km)) * DUR() / 3.2; return life < 1 ? { ...c, life } : null; };
 function show(moveCam) {
@@ -268,7 +263,7 @@ function show(moveCam) {
   hud(); if (!route) return;
   const h = at(route.P, route.km * p);
   if (mapOK) draw(map, p, moveCam && cams ? camera(cams, p, opt.cam) : null);
-  $('chart').setAttribute('aria-valuenow', Math.round(p * 100)); $('chart').setAttribute('aria-valuetext', [heads(h).day, heads(h).land, fKm(h.km) + ' km'].filter(Boolean).join(', '));
+  $('chart').setAttribute('aria-valuenow', Math.round(p * 100)); $('chart').setAttribute('aria-valuetext', [heads(h).land, fKm(h.km) + ' km'].filter(Boolean).join(', '));
 }
 function hud() {
   const c = $('hudc'), W = c.clientWidth, H = c.clientHeight, D = Math.min(2.5, devicePixelRatio || 1), g = c.getContext('2d'); if (!W) return;
@@ -376,7 +371,7 @@ $('styleReset').onclick = () => { const L = LOOKS[opt.look]; Object.assign(opt, 
 function redo(at) { // rebuild the call-outs and stay at the same point
   const keepKm = at ?? (route ? p * route.km : 0); makeRoute(); cams = null; placeList(); if (!route) return; if (mapOK) { fill(map); cams = plan(map, DUR(), PAD()); } p = clamp(keepKm / route.km, 0, 1); show(true);
 }
-const kmText = c => { const h = at(route.P, c.km), d = heads({ ...h }); return [h.t ? `Day ${dayOf(h.t) - dayOf(route.first) + 1}` : '', `km ${fKm(c.km)}`].filter(Boolean).join(', '); };
+const kmText = c => { const h = at(route.P, c.km), d = heads({ ...h }); return [`km ${fKm(c.km)}`, h.t ? `${fDate(h.t).slice(0, -5)}, ${fTime(h.t)}` : ''].filter(Boolean).join(', '); };
 function goTo(c) { scrollTo(0, 0); playing = false; p = clamp((c.km + route.km / 900) / route.km, 0, .999); show(true); }
 function placeList() {
   const box = $('places'); box.replaceChildren(); if (!route) return;
@@ -448,7 +443,7 @@ const forgetLayers = () => { widths.clear(); layers.clear(); };
 // One drawing for the live map and the video, so that both look the same.
 function overlay(g, W, H, q, fade, live) { // fade 0 = driving, 1 = the whole route
   const r = route, tall = H > W, u = live ? clamp(W / 930, .42, .62) : Math.min(W, H) / 1080, m = (live ? 34 : 60) * u, v = opt.size / 100 * u, [ff, FW, fk] = fontOf(), F = `"${ff}","Arial Narrow",sans-serif`, [t1, t2] = SMALLS[opt.small] || SMALLS.tech, T1 = `"${t1}",Saira,sans-serif`, T2 = `"${t2}",Saira,sans-serif`, C = opt.text, dim = '#d8d1c2a8', layout = LAYOUTS[opt.layout] ? opt.layout : 'a';
-  const h = at(r.P, r.km * q), t = heads(h), top = live ? 50 * u : tall ? 250 * u : 84 * u, base = H - (live ? 40 * u : tall ? 400 * u : 80 * u), inner = W - 2 * m, day = t.day || t.drive;
+  const h = at(r.P, r.km * q), t = heads(h), top = live ? 50 * u : tall ? 250 * u : 84 * u, base = H - (live ? 40 * u : tall ? 400 * u : 80 * u), inner = W - 2 * m;
   // side: 0 = left, 1 = right, 2 = centre
   const big = (s, x, y, size, w, c, side = 0) => { s = String(s).toUpperCase(); size *= fk; g.font = `${FW} ${size}px ${F}`; const k = g.measureText(s).width; if (k > w) g.font = `${FW} ${size * w / k}px ${F}`; g.textAlign = ['left', 'right', 'center'][side]; g.fillStyle = c; g.fillText(s, x, y); return Math.min(k, w); };
   const bigW = (s, size) => { g.font = `${FW} ${size * fk}px ${F}`; return g.measureText(String(s).toUpperCase()).width; };
@@ -462,7 +457,6 @@ function overlay(g, W, H, q, fade, live) { // fade 0 = driving, 1 = the whole ro
   if (fade && !live) { g.globalAlpha = .3 * fade; g.fillStyle = '#0c0a05'; g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
   let share = 0; for (let i = -3; i <= 3; i++) if (r.P[locate(r.P, clamp(h.km + i * r.km / DUR() * .12, 0, r.km))].o) share++; share /= 7;
   const drive = 1 - fade, cells = fade > .5 ? totals() : figures(h), n = cells.length, k = q < 1 ? card(h) : null, ka = k ? smooth(0, .1, k.life) * (1 - smooth(.86, 1, k.life)) : 0, sub = k ? k.sub.length > 34 ? k.sub.slice(0, 33) + '…' : k.sub : '', ca = fade > 0 && fade < 1 ? Math.abs(fade - .5) * 2 : 1;
-  const name = (x, y, size, side = 0, w = inner * .5) => { const [one, ...more] = opt.title.trim().split(/\s+/), rest = more.join(' '), a = wide(one.toUpperCase(), size, .16, T1, 500), b = rest ? wide(rest.toUpperCase(), size, .16, T1, 500) + size * .7 : 0, f = Math.min(1, w / (a + b || 1)), x0 = side === 1 ? x - (a + b) * f : side === 2 ? x - (a + b) * f / 2 : x; small(one, x0, y, size * f, ROAD, { gap: .16, w: 1e9 }); if (rest) small(rest, x0 + (a + size * .7) * f, y, size * f, C, { gap: .16, w: 1e9 }); };
   const profile = (x, y, w, z, { line, dash } = {}) => { // height, filled as far as the pin
     let ty = y + z / 2;
     if (r.hasEle) { const Q = r.prof2 ||= Array.from({ length: 240 }, (_, i) => at(r.P, r.km * i / 239)), es = Q.map(x => x.e), lo = Math.min(...es), hi = Math.max(...es, lo + 20), Y = e => y + z * (1 - .1 - .9 * (e - lo) / (hi - lo)); ty = Y(h.e);
@@ -477,16 +471,16 @@ function overlay(g, W, H, q, fade, live) { // fade 0 = driving, 1 = the whole ro
   const soft = on => { g.shadowColor = on ? '#000c' : '#0000'; g.shadowBlur = on ? 10 * u : 0; };
 
   if (layout === 'a') { // ---- Expedition: small technical text, thin panel, corner marks
-    if (drive > 0) { g.globalAlpha = drive; name(m, top, 27 * v); big(day, m, top + 80 * v, 92 * v, inner * .55, C); if (t.when) small(t.when, m, top + 118 * v, 26 * v, dim, { gap: .06 });
+    if (drive > 0) { g.globalAlpha = drive; const room = t.land ? inner - Math.min(inner * .42, bigW(t.land, 72 * v)) - 40 * v : inner; big(opt.title, m, top + 72 * v, 72 * v, room, C); if (t.when) small(t.when, m, top + 110 * v, 26 * v, dim, { gap: .06 });
       if (t.land) { small('Location', W - m, top, 25 * v, ROAD, { side: 1, gap: .2 }); big(t.land, W - m, top + 72 * v, 72 * v, inner * .42, C, 1); }
       if (share > 0) { g.globalAlpha = share * drive; const f = 23 * v, w = wide('OFF-ROAD', f, .16, T2, 600) + 62 * v, x = W - m - w, y = top + 94 * v, z = 44 * v; g.fillStyle = '#12100bd0'; g.fillRect(x, y, w, z); g.fillStyle = ROAD; g.fillRect(x, y, 5 * u, z); g.beginPath(); g.arc(x + 28 * v, y + z / 2, 6 * v, 0, 7); g.fill(); small('Off-road', x + 48 * v, y + 30.5 * v, f, C, { f: T2, wt: 600, gap: .16, w: 1e9 }); } }
-    if (fade > 0) { g.globalAlpha = fade; small('The whole route', m, top, 25 * v, ROAD, { gap: .2 }); big(opt.title, m, top + 80 * v, 92 * v, inner, C); }
+    if (fade > 0) { g.globalAlpha = fade; big(opt.title, m, top + 72 * v, 72 * v, inner, C); }
     if (ka) { g.globalAlpha = ka; const y = top + 160 * v, z = 102 * v, w = Math.min(inner - 150 * v, Math.max(bigW(k.name, 56 * v), sub ? wide(sub.toUpperCase(), 21 * v, .12, T2, 600) : 0)), all = z + w + 42 * v; g.fillStyle = '#14110bdc'; g.fillRect(m, y, all, z); g.globalAlpha = ka * .16; g.fillStyle = ROAD; g.fillRect(m, y, z, z); g.globalAlpha = ka; icon(g, k.kind, m + z / 2, y + z / 2, 23 * v, ROAD); ticks(m, y, all, z, ROAD + 'a0'); big(k.name, m + z + 20 * v, y + (sub ? 57 : 71) * v, 56 * v, w + 1, C); if (sub) small(sub, m + z + 20 * v, y + 85 * v, 21 * v, ROAD, { f: T2, wt: 600, gap: .12, w: w + 1 }); }
     const pad = 22 * u, gh = 54 * u, ph = pad + gh + (n ? 88 * v + pad * .5 : pad), y = base - ph, gx = m + pad, gw = inner - 2 * pad; g.globalAlpha = 1; g.fillStyle = '#12100bc8'; g.fillRect(m, y, inner, ph); ticks(m, y, inner, ph, ROAD + 'a0'); profile(gx, y + pad, gw, gh, { dash: true }); g.globalAlpha = ca;
     cells.forEach(([val, label, blue], i) => { const end = n > 1 && i === n - 1, x = end ? gx + gw : gx + gw * i / Math.max(n - (n > 2 ? .45 : 0), 1), w = gw / n - 10 * u, side = end ? 1 : 0; small(label, x, y + pad + gh + 30 * v, 20 * v, blue ? SAND : ROAD, { side, gap: .13, w }); big(val, x, y + pad + gh + 79 * v, 54 * v, w, C, side); });
   } else if (layout === 'b') { // ---- Clean: no boxes, distance leads
     soft(true);
-    if (drive > 0) { g.globalAlpha = drive; big(t.land || opt.title, m, top + 44 * v, 92 * v, inner * .7, C); small([t.day, t.when].filter(Boolean).join('  ·  ') || t.drive, m, top + 88 * v, 27 * v, C, { gap: .08, w: inner });
+    if (drive > 0) { g.globalAlpha = drive; big(opt.title, m, top + 44 * v, 92 * v, inner * .7, C); small([t.land, t.when].filter(Boolean).join('  ·  '), m, top + 88 * v, 27 * v, C, { gap: .08, w: inner });
       if (share > 0) { g.globalAlpha = share * drive; const w = wide('OFF-ROAD', 25 * v, .14, T2, 600); g.fillStyle = SAND; g.beginPath(); g.arc(W - m - w - 20 * v, top + 10 * v, 7 * v, 0, 7); g.fill(); small('Off-road', W - m, top + 19 * v, 25 * v, SAND, { side: 1, f: T2, wt: 600, w: 1e9 }); } }
     if (fade > 0) { g.globalAlpha = fade; big(opt.title, m, top + 44 * v, 92 * v, inner, C); }
     if (ka) { g.globalAlpha = ka; const y = top + 176 * v; g.strokeStyle = ROAD; g.lineWidth = 3 * u; g.beginPath(); g.arc(m + 38 * v, y, 36 * v, 0, 7); g.stroke(); icon(g, k.kind, m + 38 * v, y, 18 * v, ROAD); big(k.name, m + 94 * v, y + (sub ? 8 : 21) * v, 60 * v, inner - 100 * v, C); if (sub) small(sub, m + 94 * v, y + 38 * v, 23 * v, ROAD, { f: T2, wt: 600, w: inner - 100 * v }); }
@@ -495,9 +489,9 @@ function overlay(g, W, H, q, fade, live) { // fade 0 = driving, 1 = the whole ro
     if (n) { big(cells[0][0], m, y, 118 * v, inner * .46, C); small(cells[0][1], m, y - 98 * v, 21 * v, dim, { gap: .1 }); } soft(false);
   } else { // ---- Bold: centred, large day, height across the full width
     const X = W / 2; soft(true);
-    if (drive > 0) { g.globalAlpha = drive; name(X, top - 2 * v, 27 * v, 2, inner * .8); big(day, X, top + 146 * v, 168 * v, inner * .9, C, 2); small([t.land, t.when].filter(Boolean).join('  ·  '), X, top + 188 * v, 27 * v, C, { side: 2, gap: .08, w: inner });
+    if (drive > 0) { g.globalAlpha = drive; big(opt.title, X, top + 136 * v, 150 * v, inner, C, 2); small([t.land, t.when].filter(Boolean).join('  ·  '), X, top + 188 * v, 27 * v, C, { side: 2, gap: .08, w: inner });
       if (share > 0) { g.globalAlpha = share * drive; const w = wide('OFF-ROAD', 24 * v, .14, T2, 600) + 44 * v; soft(false); g.fillStyle = SAND; g.beginPath(); g.roundRect(X - w / 2, top + 210 * v, w, 42 * v, 21 * v); g.fill(); small('Off-road', X, top + 239.5 * v, 24 * v, '#0b1418', { side: 2, f: T2, wt: 600, w: 1e9 }); soft(true); } }
-    if (fade > 0) { g.globalAlpha = fade; small('The whole route', X, top - 2 * v, 26 * v, ROAD, { side: 2, gap: .2 }); big(opt.title, X, top + 136 * v, 150 * v, inner, C, 2); }
+    if (fade > 0) { g.globalAlpha = fade; big(opt.title, X, top + 136 * v, 150 * v, inner, C, 2); }
     if (ka) { g.globalAlpha = ka; soft(false); const z = 96 * v, w = Math.min(inner - 130 * v, Math.max(bigW(k.name, 58 * v), sub ? wide(sub.toUpperCase(), 21 * v, .1, T2, 600) : 0)), all = z + w + 34 * v, x = X - all / 2, y = top + 276 * v; g.fillStyle = ROAD; g.beginPath(); g.roundRect(x, y, all, z, 10 * u); g.fill(); icon(g, k.kind, x + z / 2, y + z / 2, 24 * v, '#1a1408'); big(k.name, x + z + 4 * v, y + (sub ? 56 : 68) * v, 58 * v, w + 1, '#1a1408'); if (sub) small(sub, x + z + 4 * v, y + 82 * v, 21 * v, '#1a1408', { f: T2, wt: 600, gap: .1, w: w + 1 }); soft(true); }
     g.globalAlpha = 1; const gh = 104 * u; soft(false); profile(0, base - gh, W, gh, { line: true }); soft(true); g.globalAlpha = ca; const cw = inner / (n || 1), y = base - gh - 34 * u;
     cells.forEach(([val, label, blue], i) => { const x = m + cw * (i + .5); big(val, x, y, 84 * v, cw - 20 * u, C, 2); small(label, x, y - 76 * v, 22 * v, blue ? SAND : ROAD, { side: 2, gap: .12, w: cw - 20 * u }); if (i) { g.fillStyle = '#ffffff40'; g.fillRect(m + cw * i, y - 92 * v, 1.6 * u, 92 * v); } }); soft(false);
