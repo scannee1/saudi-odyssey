@@ -23,6 +23,7 @@ h2{font-size:26px}
 #map{position:absolute;inset:0}
 #hudc{position:absolute;left:0;right:0;bottom:0;top:env(safe-area-inset-top);width:100%;height:calc(100% - env(safe-area-inset-top));pointer-events:none}
 #zoomOut,#zoomIn{background:#fff;color:var(--ink);width:44px;padding:0;font-size:24px;line-height:1}
+#pinBtn{background:var(--sun);color:var(--ink);width:44px;padding:0;display:grid;place-items:center}
 #threeD,#styleBtn{background:#fff;color:var(--ink);width:44px;padding:0}#threeD[aria-pressed=true],#styleBtn[aria-expanded=true]{background:var(--sun)}
 .foot{grid-column:1/-1;display:flex;align-items:center;gap:12px}.foot .key{flex:1}.tools{display:flex;gap:8px;flex:none}
 #title{width:100%;min-height:44px;border:1px solid var(--line);border-radius:8px;padding:0 12px;background:#fff}
@@ -68,8 +69,19 @@ progress{width:100%;max-width:420px;height:8px;accent-color:var(--sun)}
 #styles{overflow:auto;padding:14px 16px calc(24px + env(safe-area-inset-bottom))}
 .seg div.stack1{display:grid;gap:10px}.seg .rng{display:grid;grid-template-columns:1fr auto;gap:0 12px}.seg .rng span{display:block;min-height:0;padding:0;background:none}.seg .rng output{color:var(--mute)}.seg .rng input{position:static;opacity:1;grid-column:1/-1;width:100%;height:36px;margin:0;accent-color:var(--green)}
 .seg .col{display:flex;align-items:center;gap:8px;min-height:44px;padding-right:12px}.seg .col input{position:static;opacity:1;width:44px;height:44px;padding:0;border:0;background:none}
+.psheet{position:fixed;left:0;right:0;bottom:0;height:46vh;height:46dvh;z-index:11;background:#fff;border-radius:14px 14px 0 0;box-shadow:0 -6px 24px #0005;display:flex;flex-direction:column}
+.psheet .row{margin:0;padding:10px 16px;border-bottom:1px solid var(--line)}.psheet .row div,.find,.btns{display:flex;gap:8px;flex-wrap:wrap}.find{flex-wrap:nowrap}
+.psheet .body{overflow:auto;padding:14px 16px calc(28px + env(safe-area-inset-bottom))}.psheet label[for],.lb{display:block;font-weight:600;margin:14px 0 6px}.psheet label[for]:first-child{margin-top:0}
+.psheet input[id]{width:100%;min-height:44px;border:1px solid #9db0a7;border-radius:8px;padding:0 12px;background:#fff}#plfind{background:var(--green);color:#fff}#plsave:disabled{opacity:.4}
+#plwhere{margin:0 0 8px}#plsay{margin:8px 0;color:#8c1d18}#plpass{font-size:15px}#plpass button{margin:6px 6px 8px 0}#plpass .on{background:var(--green);color:#fff}
+#plfound button{display:block;width:100%;text-align:left;margin-top:6px;padding:8px 12px;line-height:1.3}#plfound span{display:block;font-weight:400;font-size:14px;color:var(--mute)}#plfound div{font-size:14px;color:var(--mute);margin-top:6px}
+#plkinds span{display:flex;align-items:center;gap:6px;padding:0 12px 0 8px}#plkinds canvas{width:24px;height:24px}#pldel{color:#b3261e;margin-top:6px}
+.spot{width:26px;height:26px;cursor:grab}.spot::before{content:"";position:absolute;inset:0;background:var(--sun);border:3px solid #10231c;border-radius:50% 50% 50% 0;transform:rotate(-45deg)}
+#places{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}#places:empty{border:0}#places li{display:grid;grid-template-columns:44px 1fr auto;align-items:center;border-bottom:1px solid var(--line);padding:6px 0}#places input{width:22px;height:22px;accent-color:var(--green);margin:11px}
+#places .n{background:none;text-align:left;padding:4px;border-radius:4px;overflow-wrap:anywhere;line-height:1.3}#places .n span{display:block;font-weight:400;font-size:14px;color:var(--mute)}
+#tips{display:flex;flex-wrap:wrap;gap:8px}
 #xmap{position:fixed;left:0;top:0;z-index:-1}
-@media(min-width:900px){#sheet{left:auto;width:420px;height:100%;border-radius:0}body{display:grid;grid-template-columns:minmax(0,1fr) 420px;grid-template-rows:1fr auto;overflow:hidden}#stage{height:auto;grid-area:1/1}#bar{grid-area:2/1}main{grid-area:1/2/3/3;overflow:auto;align-content:start}#chart{height:96px}}
+@media(min-width:900px){.psheet{left:auto;width:420px;height:100%;border-radius:0}#sheet{left:auto;width:420px;height:100%;border-radius:0}body{display:grid;grid-template-columns:minmax(0,1fr) 420px;grid-template-rows:1fr auto;overflow:hidden}#stage{height:auto;grid-area:1/1}#bar{grid-area:2/1}main{grid-area:1/2/3/3;overflow:auto;align-content:start}#chart{height:96px}}
 @media(max-height:480px){#stage{height:78vh}}
 </style></head><body>
 <section id="stage" aria-label="Map"><div id="map"></div>
@@ -77,20 +89,28 @@ progress{width:100%;max-width:420px;height:8px;accent-color:var(--sun)}
  <div id="note" role="status" hidden></div></section>
 <section id="bar" aria-label="Playback"><button id="play" aria-label="Play"></button>
  <canvas id="chart" role="slider" tabindex="0" aria-label="Position on route" aria-valuemin="0" aria-valuemax="100"></canvas>
- <div class="foot"><span class="key" id="key"></span><span class="tools"><button id="zoomOut" aria-label="Zoom out">−</button><button id="zoomIn" aria-label="Zoom in">+</button><button id="threeD" aria-pressed="true" aria-label="3D terrain">3D</button><button id="styleBtn" aria-label="Style" aria-expanded="false" aria-controls="sheet">Aa</button></span></div></section>
+ <div class="foot"><span class="key" id="key"></span><span class="tools"><button id="pinBtn" aria-label="Add a place at the pin"><svg width="20" height="24" viewBox="0 0 20 24"><path fill="currentColor" fill-rule="evenodd" d="M10 0a9 9 0 0 0-9 9c0 6 9 15 9 15s9-9 9-15a9 9 0 0 0-9-9zm-1 5h2v3h3v2h-3v3H9v-3H6V8h3z"/></svg></button><button id="zoomOut" aria-label="Zoom out">−</button><button id="zoomIn" aria-label="Zoom in">+</button><button id="threeD" aria-pressed="true" aria-label="3D terrain">3D</button><button id="styleBtn" aria-label="Style" aria-expanded="false" aria-controls="sheet">Aa</button></span></div></section>
 <main>
  <section><div class="row"><h2>Drives</h2><label class="go pick">Add GPX files<input id="file" type="file" multiple></label></div>
   <div id="addmsg" role="status" hidden></div>
   <ul id="list"></ul><p class="hint" id="drivehint"></p></section>
+ <section><div class="row"><h2>Places</h2><button class="go" id="addplace">Add place</button></div>
+  <ul id="places"></ul><p class="hint" id="placehint"></p>
+  <div id="tipbox" hidden><p class="hint" style="margin-bottom:8px">Towns on your route. Tap one to add it.</p><div id="tips"></div></div></section>
  <section><h2>Figures</h2><dl id="stats"></dl></section>
  <section><h2 style="margin-bottom:14px">Reel</h2><div style="margin-bottom:16px"><label for="title" style="display:block;font-weight:600;margin-bottom:6px">Title</label><input id="title" maxlength="40"></div><div id="opts"></div>
   <button class="go wide" id="make">Make the video</button>
   <p class="hint">Your phone makes the video. Keep this screen open until it finishes.</p></section>
 </main>
+<form id="plform" class="psheet" aria-label="Place" hidden autocomplete="off"><div class="row"><h2 id="pltitle">Add place</h2><div><button type="button" id="plclose">Cancel</button><button class="go" id="plsave">Save</button></div></div>
+ <div class="body"><label for="plname">Name</label><div class="find"><input id="plname" maxlength="40" placeholder="Riyadh, volcanic crater" enterkeyhint="search"><button type="button" id="plfind">Find</button></div><div id="plfound"></div>
+ <label for="plsub">Short description (optional)</label><input id="plsub" maxlength="50" placeholder="Capital city">
+ <span class="lb">Location</span><p id="plwhere" role="status"></p><div id="plpass"></div><div class="btns"><button type="button" id="plpin">At the pin</button><button type="button" id="plhere">Where I am now</button></div><p class="hint">Or tap the map. You can also drag the marker.</p>
+ <span class="lb">Icon</span><div class="seg"><div id="plkinds"></div></div><p id="plsay" role="status"></p><button type="button" id="pldel">Delete</button></div></form>
 <div id="sheet" role="region" aria-label="Style" hidden><div class="row"><h2>Style</h2><div><button id="styleReset">Reset</button><button id="styleClose" class="go">Done</button></div></div><div id="styles"></div></div>
 <div id="export" role="dialog" aria-modal="true" aria-label="Make the video" hidden><div class="view" id="view"></div>
  <div><p id="xmsg" role="status" style="margin:0 0 8px"></p><progress id="xbar" max="1" value="0"></progress>
  <div class="btns" style="margin-top:12px"><button class="sun" id="share" hidden>Save or share</button><button id="xclose">Cancel</button></div></div></div>
 <script src="vendor/maplibre-gl.js"></script><script src="vendor/mp4-muxer.js"></script>
-<script src="countries.js"></script><script src="track.js?v=4"></script><script src="app.js?v=8"></script>
+<script src="countries.js"></script><script src="towns.js"></script><script src="track.js?v=4"></script><script src="app.js?v=9"></script>
 </body></html>
