@@ -14,7 +14,7 @@ const FONT_LABELS = { bebas: 'Bebas', saira: 'Saira', oswald: 'Oswald', rajdhani
 const LAYOUTS = { a: 'Expedition', b: 'Clean', c: 'Bold' };
 // Small text: [labels, descriptions]
 const SMALLS = { tech: ['Share Tech Mono', 'Montserrat'], clean: ['Saira', 'Saira'], round: ['Montserrat', 'Montserrat'] }, SMALL_LABELS = { tech: 'Technical', clean: 'Clean', round: 'Round' };
-const SHOWS = { date: 'Date and time', km: 'Distance', ele: 'Height', places: 'Place names' };
+const SHOWS = { km: 'Distance', ele: 'Height', places: 'Place names' };
 const STYLE = { layout: 'a', small: 'tech', font: 'bebas', size: 100, text: '#f6f2e8', road: '#f2ac3c', sand: '#35c5f0', glow: 60, dark: 55, width: 2.8, hide: [] };
 let ROAD, SAND; const shows = k => !opt.hide.includes(k), fontOf = () => FONTS[opt.font] || FONTS.bebas;
 const SHAPES = { reel: ['Reel 9:16', 1080, 1920], square: ['Square 1:1', 1080, 1080], wide: ['Wide 16:9', 1920, 1080] };
@@ -25,7 +25,7 @@ const DUR = () => { if (opt.dur !== 'auto') return +opt.dur; return Math.round(c
 const saved = read(); if (!(saved.v >= 3)) for (const k of ['cam', 'look', 'line', ...Object.keys(STYLE)]) delete saved[k]; // version 3 starts everyone on the new style
 if (saved.v < 4) for (const k of ['cam', 'dur', 'steady', 'zoom']) delete saved[k]; // version 4 starts everyone on the flat, slow camera
 if (!(saved.v >= 5)) for (const k of ['line', 'sand']) delete saved[k]; // version 5: one blue route
-const opt = Object.assign({ title: 'Saudi Odyssey', cam: 'above', look: 'dusk', shape: 'reel', dur: 'auto', d3: true, line: 'surface', quality: 'full', zoom: 0, steady: false }, STYLE, saved, { v: 5 }); if (!Array.isArray(opt.hide)) opt.hide = [];
+const opt = Object.assign({ title: 'Saudi Odyssey', under: '', cam: 'above', look: 'dusk', shape: 'reel', dur: 'auto', d3: true, line: 'surface', quality: 'full', zoom: 0, steady: false }, STYLE, saved, { v: 5 }); if (!Array.isArray(opt.hide)) opt.hide = [];
 if (!LOOKS[opt.look]) opt.look = 'dusk'; ROAD = opt.road; SAND = opt.sand;
 function read() { try { return JSON.parse(localStorage.odyssey || '{}'); } catch { return {}; } }
 function keep() { try { localStorage.odyssey = JSON.stringify(opt); } catch {} }
@@ -244,7 +244,7 @@ function figures(h) { // value, label, blue
 function totals() { const r = route, d = r.on, a = []; if (shows('km')) a.push([fKm(r.km) + ' km', 'Distance']); if (r.timed) a.push([fDur(d.reduce((s, x) => s + x.moving, 0)), 'Moving time']); if (r.hasEle && shows('ele')) a.push([Math.round(Math.max(...d.map(x => x.high))).toLocaleString('en-GB') + ' m', 'Highest']); return a; }
 function heads(h) { // day, date line, drive name
   let k = 0, d = route.on[0]; for (const x of route.on) { d = x; if (h.km <= (k += x.km)) break; }
-  return { when: h.t && shows('date') ? `${fDate(h.t)}  ·  ${fTime(h.t)}` : '', drive: d.name, land: (route.P[h.i + 1] || route.P[h.i]).c || '' };
+  return { when: opt.under.trim(), drive: d.name, land: (route.P[h.i + 1] || route.P[h.i]).c || '' };
 }
 const card = h => { if (!shows('places')) return null; const c = route.cards.findLast(c => c.km <= h.km); if (!c) return null; const life = (pickAt(route.clock, h.km / route.km) - pickAt(route.clock, c.km / route.km)) * DUR() / 3.2; return life < 1 ? { ...c, life } : null; };
 function show(moveCam) {
@@ -412,6 +412,7 @@ const seek = e => { const b = $('chart').getBoundingClientRect(); p = clamp((e.c
 $('chart').onpointerdown = e => { if (!route) return; playing = false; $('chart').setPointerCapture(e.pointerId); seek(e); }; $('chart').onpointermove = e => { if ($('chart').hasPointerCapture(e.pointerId)) seek(e); };
 $('chart').onkeydown = e => { const s = { ArrowRight: .01, ArrowUp: .01, ArrowLeft: -.01, ArrowDown: -.01 }[e.key]; if (s) { e.preventDefault(); playing = false; p = clamp(p + s, 0, 1); show(true); } };
 $('file').onchange = e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) addFiles(f); };
+$('under').value = opt.under; $('under').oninput = e => { opt.under = e.target.value; keep(); hud(); }; $('under').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
 $('title').value = opt.title; $('title').oninput = e => { opt.title = e.target.value; keep(); hud(); }; $('title').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
 $('threeD').onclick = () => { opt.d3 = !opt.d3; keep(); $('threeD').setAttribute('aria-pressed', opt.d3); if (mapOK) { setTerrain(map); show(false); } }; $('threeD').setAttribute('aria-pressed', opt.d3);
 addEventListener('dragover', e => e.preventDefault()); addEventListener('drop', e => { e.preventDefault(); if (e.dataTransfer.files.length) addFiles([...e.dataTransfer.files]); });
@@ -460,14 +461,14 @@ function overlay(g, W, H, q, fade, live) { // fade 0 = driving, 1 = the whole ro
   if (layout === 'a') { // ---- Expedition: small technical text, thin panel, corner marks
     if (drive > 0) { g.globalAlpha = drive; const room = t.land ? inner - Math.min(inner * .42, bigW(t.land, 72 * v)) - 40 * v : inner; big(opt.title, m, top + 72 * v, 72 * v, room, C); if (t.when) small(t.when, m, top + 110 * v, 26 * v, dim, { gap: .06 });
       if (t.land) { small('Location', W - m, top, 25 * v, ROAD, { side: 1, gap: .2 }); big(t.land, W - m, top + 72 * v, 72 * v, inner * .42, C, 1); } }
-    if (fade > 0) { g.globalAlpha = fade; big(opt.title, m, top + 72 * v, 72 * v, inner, C); }
+    if (fade > 0) { g.globalAlpha = fade; const room = t.land ? inner - Math.min(inner * .42, bigW(t.land, 72 * v)) - 40 * v : inner; big(opt.title, m, top + 72 * v, 72 * v, room, C); if (t.when) small(t.when, m, top + 110 * v, 26 * v, dim, { gap: .06 }); if (t.land) { small('Location', W - m, top, 25 * v, ROAD, { side: 1, gap: .2 }); big(t.land, W - m, top + 72 * v, 72 * v, inner * .42, C, 1); } }
     if (ka) { g.globalAlpha = ka; const y = top + 160 * v, z = 102 * v, w = Math.min(inner - 150 * v, Math.max(bigW(k.name, 56 * v), sub ? wide(sub.toUpperCase(), 21 * v, .12, T2, 600) : 0)), all = z + w + 42 * v; g.fillStyle = '#14110bdc'; g.fillRect(m, y, all, z); g.globalAlpha = ka * .16; g.fillStyle = ROAD; g.fillRect(m, y, z, z); g.globalAlpha = ka; icon(g, k.kind, m + z / 2, y + z / 2, 23 * v, ROAD); ticks(m, y, all, z, ROAD + 'a0'); big(k.name, m + z + 20 * v, y + (sub ? 57 : 71) * v, 56 * v, w + 1, C); if (sub) small(sub, m + z + 20 * v, y + 85 * v, 21 * v, ROAD, { f: T2, wt: 600, gap: .12, w: w + 1 }); }
     const pad = 22 * u, gh = 54 * u, ph = pad + gh + (n ? 88 * v + pad * .5 : pad), y = base - ph, gx = m + pad, gw = inner - 2 * pad; g.globalAlpha = 1; g.fillStyle = '#12100bc8'; g.fillRect(m, y, inner, ph); ticks(m, y, inner, ph, ROAD + 'a0'); profile(gx, y + pad, gw, gh, { dash: true }); g.globalAlpha = ca;
     cells.forEach(([val, label, blue], i) => { const end = n > 1 && i === n - 1, x = end ? gx + gw : gx + gw * i / Math.max(n - (n > 2 ? .45 : 0), 1), w = gw / n - 10 * u, side = end ? 1 : 0; small(label, x, y + pad + gh + 30 * v, 20 * v, blue ? SAND : ROAD, { side, gap: .13, w }); big(val, x, y + pad + gh + 79 * v, 54 * v, w, C, side); });
   } else if (layout === 'b') { // ---- Clean: no boxes, distance leads
     soft(true);
     if (drive > 0) { g.globalAlpha = drive; big(opt.title, m, top + 44 * v, 92 * v, inner * .7, C); small([t.land, t.when].filter(Boolean).join('  ·  '), m, top + 88 * v, 27 * v, C, { gap: .08, w: inner }); }
-    if (fade > 0) { g.globalAlpha = fade; big(opt.title, m, top + 44 * v, 92 * v, inner, C); }
+    if (fade > 0) { g.globalAlpha = fade; big(opt.title, m, top + 44 * v, 92 * v, inner, C); small([t.land, t.when].filter(Boolean).join('  ·  '), m, top + 88 * v, 27 * v, C, { gap: .08, w: inner }); }
     if (ka) { g.globalAlpha = ka; const y = top + 176 * v; g.strokeStyle = ROAD; g.lineWidth = 3 * u; g.beginPath(); g.arc(m + 38 * v, y, 36 * v, 0, 7); g.stroke(); icon(g, k.kind, m + 38 * v, y, 18 * v, ROAD); big(k.name, m + 94 * v, y + (sub ? 8 : 21) * v, 60 * v, inner - 100 * v, C); if (sub) small(sub, m + 94 * v, y + 38 * v, 23 * v, ROAD, { f: T2, wt: 600, w: inner - 100 * v }); }
     g.globalAlpha = 1; const gh = 70 * u; soft(false); profile(m, base - gh, inner, gh, { line: true }); soft(true); g.globalAlpha = ca;
     const y = base - gh - 28 * u; let x = W - m; cells.slice(1).reverse().forEach(([val, label, blue]) => { const w = Math.max(bigW(val, 52 * v), wide(label.toUpperCase(), 21 * v, .1, T1, 500)); big(val, x, y, 52 * v, inner * .3, C, 1); small(label, x, y - 50 * v, 21 * v, blue ? SAND : dim, { side: 1, gap: .1 }); x -= w + 36 * v; });
@@ -475,7 +476,7 @@ function overlay(g, W, H, q, fade, live) { // fade 0 = driving, 1 = the whole ro
   } else { // ---- Bold: centred, large day, height across the full width
     const X = W / 2; soft(true);
     if (drive > 0) { g.globalAlpha = drive; big(opt.title, X, top + 136 * v, 150 * v, inner, C, 2); small([t.land, t.when].filter(Boolean).join('  ·  '), X, top + 188 * v, 27 * v, C, { side: 2, gap: .08, w: inner }); }
-    if (fade > 0) { g.globalAlpha = fade; big(opt.title, X, top + 136 * v, 150 * v, inner, C, 2); }
+    if (fade > 0) { g.globalAlpha = fade; big(opt.title, X, top + 136 * v, 150 * v, inner, C, 2); small([t.land, t.when].filter(Boolean).join('  ·  '), X, top + 188 * v, 27 * v, C, { side: 2, gap: .08, w: inner }); }
     if (ka) { g.globalAlpha = ka; soft(false); const z = 96 * v, w = Math.min(inner - 130 * v, Math.max(bigW(k.name, 58 * v), sub ? wide(sub.toUpperCase(), 21 * v, .1, T2, 600) : 0)), all = z + w + 34 * v, x = X - all / 2, y = top + 276 * v; g.fillStyle = ROAD; g.beginPath(); g.roundRect(x, y, all, z, 10 * u); g.fill(); icon(g, k.kind, x + z / 2, y + z / 2, 24 * v, '#1a1408'); big(k.name, x + z + 4 * v, y + (sub ? 56 : 68) * v, 58 * v, w + 1, '#1a1408'); if (sub) small(sub, x + z + 4 * v, y + 82 * v, 21 * v, '#1a1408', { f: T2, wt: 600, gap: .1, w: w + 1 }); soft(true); }
     g.globalAlpha = 1; const gh = 104 * u; soft(false); profile(0, base - gh, W, gh, { line: true }); soft(true); g.globalAlpha = ca; const cw = inner / (n || 1), y = base - gh - 34 * u;
     cells.forEach(([val, label, blue], i) => { const x = m + cw * (i + .5); big(val, x, y, 84 * v, cw - 20 * u, C, 2); small(label, x, y - 76 * v, 22 * v, blue ? SAND : ROAD, { side: 2, gap: .12, w: cw - 20 * u }); if (i) { g.fillStyle = '#ffffff40'; g.fillRect(m + cw * i, y - 92 * v, 1.6 * u, 92 * v); } }); soft(false);
