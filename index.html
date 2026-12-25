@@ -73,7 +73,7 @@ progress{width:100%;max-width:420px;height:8px;accent-color:var(--sun)}
 .psheet .row{margin:0;padding:10px 16px;border-bottom:1px solid var(--line)}.psheet .row div,.find,.btns{display:flex;gap:8px;flex-wrap:wrap}.find{flex-wrap:nowrap}
 .psheet .body{overflow:auto;padding:14px 16px calc(28px + env(safe-area-inset-bottom))}.psheet label[for],.lb{display:block;font-weight:600;margin:14px 0 6px}.psheet label[for]:first-child{margin-top:0}
 .psheet input[id]{width:100%;min-height:44px;border:1px solid #9db0a7;border-radius:8px;padding:0 12px;background:#fff}#plsave:disabled{opacity:.4}
-#plwhere{margin:0 0 8px}#plsay{margin:8px 0;color:#8c1d18}#plpass{font-size:15px}#plpass button{margin:6px 6px 8px 0}#plpass .on{background:var(--green);color:#fff}
+#plphoto canvas{display:block;max-width:100%;border-radius:8px;margin-bottom:8px}#plwhere{margin:0 0 8px}#plsay{margin:8px 0;color:#8c1d18}#plpass{font-size:15px}#plpass button{margin:6px 6px 8px 0}#plpass .on{background:var(--green);color:#fff}
 #plkinds span{display:flex;align-items:center;gap:6px;padding:0 12px 0 8px}#plkinds canvas{width:24px;height:24px}#pldel{color:#b3261e;margin-top:6px}
 .spot{width:26px;height:26px;cursor:grab}.spot::before{content:"";position:absolute;inset:0;background:var(--sun);border:3px solid #10231c;border-radius:50% 50% 50% 0;transform:rotate(-45deg)}
 #places{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}#places:empty{border:0}#places li{display:grid;grid-template-columns:44px 1fr auto;align-items:center;border-bottom:1px solid var(--line);padding:6px 0}#places input{width:22px;height:22px;accent-color:var(--green);margin:11px}
@@ -102,6 +102,7 @@ progress{width:100%;max-width:420px;height:8px;accent-color:var(--sun)}
 <form id="plform" class="psheet" aria-label="Place" hidden autocomplete="off"><div class="row"><h2 id="pltitle">Add place</h2><div><button type="button" id="plclose">Cancel</button><button class="go" id="plsave">Save</button></div></div>
  <div class="body"><label for="plname">Name</label><input id="plname" maxlength="40" enterkeyhint="done">
  <label for="plsub">Short description (optional)</label><input id="plsub" maxlength="50">
+ <span class="lb">Photo (optional)</span><div id="plphoto"></div><div class="btns"><label class="go pick"><span id="pladdtext">Add photo</span><input id="plfile" type="file" accept="image/*"></label><button type="button" id="plnophoto" hidden>Remove photo</button></div>
  <span class="lb">Location</span><p id="plwhere" role="status"></p><div id="plpass"></div>
  <span class="lb">Icon</span><div class="seg"><div id="plkinds"></div></div><p id="plsay" role="status"></p><button type="button" id="pldel">Delete</button></div></form>
 <div id="sheet" role="region" aria-label="Style" hidden><div class="row"><h2>Style</h2><div><button id="styleReset">Reset</button><button id="styleClose" class="go">Done</button></div></div><div id="styles"></div></div>
@@ -109,5 +110,5 @@ progress{width:100%;max-width:420px;height:8px;accent-color:var(--sun)}
  <div><p id="xmsg" role="status" style="margin:0 0 8px"></p><progress id="xbar" max="1" value="0"></progress>
  <div class="btns" style="margin-top:12px"><button class="sun" id="share" hidden>Save or share</button><button id="xclose">Cancel</button></div></div></div>
 <script src="vendor/maplibre-gl.js"></script><script src="vendor/mp4-muxer.js"></script>
-<script src="countries.js"></script><script src="track.js?v=4"></script><script src="app.js?v=14"></script>
+<script src="countries.js"></script><script src="track.js?v=4"></script><script src="app.js?v=15"></script>
 </body></html>

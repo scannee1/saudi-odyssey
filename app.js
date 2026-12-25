@@ -21,7 +21,7 @@ const SHAPES = { reel: ['Reel 9:16', 1080, 1920], square: ['Square 1:1', 1080, 1
 const CAMS = { above: 'Flat map', whole: 'Whole route', flight: 'Tilted flight', follow: 'Low behind' };
 const tilted = () => opt.cam === 'flight' || opt.cam === 'follow';
 // Automatic length: about 40 km a second, with a pause at each place.
-const DUR = () => { if (opt.dur !== 'auto') return +opt.dur; return Math.round(clamp(8 + route.km / 40 + route.cards.length * 1.6, 20, 120)); };
+const DUR = () => { if (opt.dur !== 'auto') return +opt.dur; return Math.round(clamp(8 + route.km / 40 + route.cards.reduce((a, c) => a + (c.photo ? 4 : 1.6), 0), 20, 120)); };
 const saved = read(); if (!(saved.v >= 3)) for (const k of ['cam', 'look', 'line', ...Object.keys(STYLE)]) delete saved[k]; // version 3 starts everyone on the new style
 if (saved.v < 4) for (const k of ['cam', 'dur', 'steady', 'zoom']) delete saved[k]; // version 4 starts everyone on the flat, slow camera
 if (!(saved.v >= 5)) for (const k of ['line', 'sand']) delete saved[k]; // version 5: one blue route
@@ -41,9 +41,16 @@ const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), smooth = (a, b, x) => { 
 
 // ---------- storage: the phone only ----------
 let dbp; const mem = new Map();
-const db = () => dbp ||= new Promise((ok, no) => { const r = indexedDB.open('odyssey', 1); r.onupgradeneeded = () => r.result.createObjectStore('drives', { keyPath: 'id' }); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
-async function store(mode, fn) { const d = await db(); return new Promise((ok, no) => { const t = d.transaction('drives', mode), r = fn(t.objectStore('drives')); t.oncomplete = () => ok(r.result); t.onerror = t.onabort = () => no(t.error); }); }
+const db = () => dbp ||= new Promise((ok, no) => { const r = indexedDB.open('odyssey', 2); r.onupgradeneeded = () => { for (const n of ['drives', 'photos']) if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n, { keyPath: 'id' }); }; r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); ok(r.result); }; r.onerror = () => no(r.error); });
+async function store(mode, fn, name = 'drives') { const d = await db(); return new Promise((ok, no) => { const t = d.transaction(name, mode), r = fn(t.objectStore(name)); t.oncomplete = () => ok(r.result); t.onerror = t.onabort = () => no(t.error); }); }
 const save = d => store('readwrite', s => s.put(d)).catch(() => note('This browser cannot save drives. Add the files again next time.'));
+
+// ---------- photos ----------
+const photos = new Map(); // id: canvas
+const toCanvas = blob => new Promise((ok, no) => { const u = URL.createObjectURL(blob), i = new Image(); i.onload = () => { const f = Math.min(1, 1500 / Math.max(i.naturalWidth, i.naturalHeight)), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(i.naturalWidth * f)); c.height = Math.max(1, Math.round(i.naturalHeight * f)); const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(i, 0, 0, c.width, c.height); URL.revokeObjectURL(u); ok(c); }; i.onerror = () => { URL.revokeObjectURL(u); no(Error('This file is not a photo that the phone can open.')); }; i.src = u; });
+async function savePhoto(id, c) { photos.set(id, c); try { const b = await new Promise(ok => c.toBlob(ok, 'image/jpeg', .9)), data = await b.arrayBuffer(); await store('readwrite', s => s.put({ id, data }), 'photos'); } catch { note('The phone could not save this photo. Add it again next time.'); } }
+function dropPhoto(id) { if (!id) return; photos.delete(id); store('readwrite', s => s.delete(id), 'photos').catch(() => {}); }
+async function loadPhotos() { try { for (const x of await store('readonly', s => s.getAll(), 'photos')) if (own.some(o => o.photo === x.id)) try { photos.set(x.id, await toCanvas(new Blob([x.data], { type: 'image/jpeg' }))); } catch {} } catch {} }
 
 // ---------- sample ----------
 const SAMPLE = (() => {
@@ -111,15 +118,15 @@ function makeRoute() {
   for (const b of cards.filter(c => c.border)) for (let i = locate(P, b.km); i < P.length && P[i].c !== b.border; i++) P[i].c = b.border;
   for (const c of cards) c.key = c.border ? 'border:' + c.sub : /^Night \d+$/.test(c.name) && c.kind === 'camp' && !c.sym ? `night:${c.lat.toFixed(2)},${c.lon.toFixed(2)}` : `file:${c.name}:${c.lat.toFixed(3)}`;
   const every = cards.splice(0), starts = {}; { let k = 0; for (const d of on) { starts[d.id] = [k, d.km]; k += d.km; } }
-  for (const o of own) { const s = starts[o.drive]; let k = s ? s[0] + clamp(o.at, 0, s[1]) : null; if (k == null) { const q = passes(o, { P, km })[0]; if (q && q.far <= 40) k = q.km; } if (k != null) every.push({ km: k, name: o.name, sub: o.sub || '', kind: o.kind, lon: o.lon, lat: o.lat, key: 'own:' + o.id, own: o }); }
+  for (const o of own) { const s = starts[o.drive]; let k = s ? s[0] + clamp(o.at, 0, s[1]) : null; if (k == null) { const q = passes(o, { P, km })[0]; if (q && q.far <= 40) k = q.km; } if (k != null) every.push({ km: k, name: o.name, sub: o.sub || '', kind: o.kind, lon: o.lon, lat: o.lat, key: 'own:' + o.id, own: o, photo: photos.get(o.photo) }); }
   every.sort((a, b) => a.km - b.km); cards.push(...every.filter(c => !hidden.has(c.key)));
   route = { id: ++routes, every, starts, bySpeed, first, cards, loose, P, km, timed, hasEle, vmax, feats, on, lines: lines.filter(l => l.length > 1),
     box: [[Math.min(...lo), Math.min(...la)], [Math.max(...lo), Math.max(...la)]] }; timing(DUR());
 }
 function timing(dur) { // flow: relative speed along the route. clock: share of the time used at each point.
   const r = route, soft = clamp(N * 2.5 / dur, N / 60, N / 12), slow = blur(Array.from({ length: N + 1 }, () => 1), soft);
-  const sum = slow.reduce((a, b) => a + b), hold = Math.min(1.5, dur * .35 / (r.cards.length || 1)), free = dur - hold * r.cards.length; r.slow = slow; r.flow = slow.map(x => sum / (N + 1) / x * dur / free);
-  const cost = slow.slice(); for (const c of r.cards) { const at = c.km / r.km * N, w = Array.from({ length: 13 }, (_, k) => Math.exp(-((k - 6) ** 2) / 10)), t = w.reduce((a, b) => a + b), k0 = clamp(Math.round(at) - 4, 0, N - 12); w.forEach((x, k) => cost[k0 + k] += x / t * hold / free * sum); }
+  const sum = slow.reduce((a, b) => a + b), want = r.cards.reduce((a, c) => a + (c.photo ? 3.8 : 1.5), 0), ease = Math.min(1, dur * .45 / (want || 1)), free = dur - want * ease; r.slow = slow; r.flow = slow.map(x => sum / (N + 1) / x * dur / free);
+  const cost = slow.slice(); for (const c of r.cards) { const at = c.km / r.km * N, w = Array.from({ length: 13 }, (_, k) => Math.exp(-((k - 6) ** 2) / 10)), t = w.reduce((a, b) => a + b), k0 = clamp(Math.round(at) - 4, 0, N - 12); w.forEach((x, k) => cost[k0 + k] += x / t * (c.photo ? 3.8 : 1.5) * ease / free * sum); }
   const c = [0]; for (let i = 1; i <= N; i++) c[i] = c[i - 1] + (cost[i] + cost[i - 1]) / 2; r.clock = c.map(x => x / c[N]);
 }
 
@@ -213,9 +220,16 @@ function plan(map, dur, pad) {
   let br = lon.map((_, i) => { const a = Math.max(0, i - reach), b = Math.min(N, i + reach); let t = Math.atan2((lon[b] - lon[a]) * Math.cos(la[i] * Math.PI / 180), la[b] - la[a]) * 180 / Math.PI; while (t - prev > 180) t -= 360; while (t - prev < -180) t += 360; return prev = t; });
   br = blur(br, sig * 3);
   const k = tilted() ? 1 : 2, low = !tilted() && zmax - c.zoom < .9 ? c.zoom : zmin, L = opt.cam === 'whole' ? null : Math.min(17, Math.floor(low + k + .15)); lockTiles(map, L, k); setTerrain(map); $('threeD').hidden = !tilted();
-  return { L, k, dur, over: { lon: c.center.lng, lat: c.center.lat, zoom: c.zoom }, zoom, lon, la, br, pitch: 54 };
+  return { L, k, dur, W, H, over: { lon: c.center.lng, lat: c.center.lat, zoom: c.zoom }, zoom, lon, la, br, pitch: 54 };
 }
+const PINY = .62, PINX = .74; // where the pin goes while a photo shows: lower on a tall frame, to the right on a wide one
 function camera(c, q, mode) {
+  const v = view0(c, q, mode); if (v.pitch || v.bearing || q >= 1) return v; const h = at(route.P, route.km * q), k = card(h); if (!k?.photo) return v;
+  const a = smooth(0, .16, k.life) * (1 - smooth(.84, 1, k.life)), px = 512 * 2 ** v.zoom / 360, cos = Math.cos(v.center[1] * Math.PI / 180);
+  if (c.H > c.W) { const y = c.H / 2 - (h.lat - v.center[1]) / cos * px; v.center[1] += Math.max(0, c.H * PINY - y) * a / px * cos; } else { const x = c.W / 2 + (h.lon - v.center[0]) * px; v.center[0] -= Math.max(0, c.W * PINX - x) * a / px; }
+  return v;
+}
+function view0(c, q, mode) {
   const m = a => pickAt(a, q), t = pickAt(route.clock, q) * c.dur, left = c.dur - t, out = 1 - smooth(0, 3.5, left), mix = (a, b, x) => a + (b - a) * x;
   // The flat map starts beside the pin, and rises to show the whole route in the last 3.5 seconds.
   const w = mode === 'whole' ? 0 : mode === 'follow' ? 1 : mode === 'flight' ? smooth(0, 5, t) * (1 - out) : 1 - out, k = 1 - (1 - w) ** 2, tilt = mode === 'flight' || mode === 'follow'; let b = m(c.br); b = ((b + 180) % 360 + 360) % 360 - 180;
@@ -246,7 +260,7 @@ function heads(h) { // day, date line, drive name
   let k = 0, d = route.on[0]; for (const x of route.on) { d = x; if (h.km <= (k += x.km)) break; }
   return { when: opt.under.trim(), drive: d.name, land: (route.P[h.i + 1] || route.P[h.i]).c || '' };
 }
-const card = h => { if (!shows('places')) return null; const c = route.cards.findLast(c => c.km <= h.km); if (!c) return null; const life = (pickAt(route.clock, h.km / route.km) - pickAt(route.clock, c.km / route.km)) * DUR() / 3.2; return life < 1 ? { ...c, life } : null; };
+const card = h => { if (!shows('places')) return null; const c = route.cards.findLast(c => c.km <= h.km); if (!c) return null; const life = (pickAt(route.clock, h.km / route.km) - pickAt(route.clock, c.km / route.km)) * DUR() / (c.photo ? 5.4 : 3.2); return life < 1 ? { ...c, life } : null; };
 function show(moveCam) {
   $('play').innerHTML = playing ? '<svg width="22" height="22" viewBox="0 0 22 22"><path d="M3 2h5v18H3zM14 2h5v18h-5z"/></svg>' : '<svg width="24" height="24" viewBox="0 0 24 24"><path d="M6 3l15 9-15 9z"/></svg>';
   $('play').setAttribute('aria-label', playing ? 'Pause' : 'Play'); chart();
@@ -364,18 +378,21 @@ function goTo(c) { scrollTo(0, 0); playing = false; p = clamp((c.km + route.km /
 function placeList() {
   const box = $('places'); box.replaceChildren(); if (!route) return;
   for (const c of route.every) { const li = mk('li'), k = mk('input'), n = mk('button', 'n', c.name), e = mk('button', 'ed', 'Edit'); k.type = 'checkbox'; k.checked = !hidden.has(c.key); k.setAttribute('aria-label', 'Show ' + c.name); k.onchange = () => { k.checked ? hidden.delete(c.key) : hidden.add(c.key); keepPlaces(); redo(); };
-    n.append(mk('span', '', [c.sub, kmText(c)].filter(Boolean).join(' · '))); n.title = 'Show on the map'; n.onclick = () => goTo(c); e.setAttribute('aria-label', 'Edit ' + c.name); e.onclick = () => openPlace(c); li.append(k, n, e); box.append(li); }
+    n.append(mk('span', '', [c.sub, c.photo && 'Photo', kmText(c)].filter(Boolean).join(' · '))); n.title = 'Show on the map'; n.onclick = () => goTo(c); e.setAttribute('aria-label', 'Edit ' + c.name); e.onclick = () => openPlace(c); li.append(k, n, e); box.append(li); }
   $('placehint').textContent = route.every.length ? 'Tap a name to see it on the map. Remove the tick to hide a call-out.' : 'Tap a point on the trail to add a call-out.';
 }
 function anchor(o, km) { for (const id in route.starts) { const [k, len] = route.starts[id]; if (km >= k - 1e-6 && km <= k + len + 1e-6) { o.drive = id; o.at = km - k; } } return o; } // stays with its drive when other drives change
 let form = null, spot = null;
 function openPlace(c, km) {
-  if (!route) return; if (!$('sheet').hidden) openStyle(false); playing = false; form = { from: c || null, own: c?.own || null, kind: c?.kind || null, km: c?.km ?? null, lon: c?.lon, lat: c?.lat, passes: [] };
-  $('plname').value = c?.name || ''; $('plsub').value = c?.sub || ''; $('pltitle').textContent = c ? 'Edit place' : 'Add place'; $('pldel').hidden = !form.own; $('pldel').textContent = 'Delete'; $('plsay').textContent = '';
+  if (!route) return; if (!$('sheet').hidden) openStyle(false); playing = false; form = { from: c || null, own: c?.own || null, kind: c?.kind || null, km: c?.km ?? null, lon: c?.lon, lat: c?.lat, photo: c?.own?.photo || null, fresh: null };
+  $('plname').value = c?.name || ''; $('plsub').value = c?.sub || ''; $('pltitle').textContent = c ? 'Edit place' : 'Add place'; $('pldel').hidden = !form.own; $('pldel').textContent = 'Delete'; $('plsay').textContent = ''; showPhoto();
   $('plform').hidden = false; document.body.classList.add('placing'); scrollTo(0, 0); kinds();
   if (c) { goTo(c); locatePlace(c.km, passes(c, route)); } else if (km != null) { show(false); setPlace(km); } else if (p > 0 && p < 1) { show(true); setPlace(p * route.km); } else { show(false); locatePlace(null); }
   if (!c) $('plname').focus({ preventScroll: true });
 }
+function showPhoto() { const c = form.fresh || photos.get(form.photo), box = $('plphoto'); box.replaceChildren(); $('plnophoto').hidden = !c; $('pladdtext').textContent = c ? 'Change photo' : 'Add photo'; if (c) { const t = mk('canvas'), f = 240 / Math.max(c.width, c.height); t.width = c.width * f; t.height = c.height * f; t.getContext('2d').drawImage(c, 0, 0, t.width, t.height); t.setAttribute('role', 'img'); t.setAttribute('aria-label', 'Chosen photo'); box.append(t); } }
+$('plfile').onchange = async e => { const f = e.target.files[0], me = form; e.target.value = ''; if (!f) return; $('plsay').textContent = 'Reading the photo…'; try { const c = await toCanvas(f); if (form !== me) return; form.fresh = c; $('plsay').textContent = ''; showPhoto(); } catch (x) { $('plsay').textContent = x.message; } };
+$('plnophoto').onclick = () => { form.fresh = null; form.photo = null; showPhoto(); };
 function closePlace() { form = null; $('plform').hidden = true; document.body.classList.remove('placing'); spot?.remove(); spot = null; $('addplace').focus({ preventScroll: true }); }
 function kinds() {
   const now = form.kind || kindOf({ name: $('plname').value }); $('plkinds').replaceChildren(...Object.entries(KIND_LABELS).map(([k, t]) => { const l = mk('label'), i = mk('input'), s = mk('span'), c = mk('canvas'); i.type = 'radio'; i.name = 'plkind'; i.checked = k === now; i.onchange = () => { form.kind = k; kinds(); }; c.width = c.height = 48; icon(c.getContext('2d'), k, 24, 24, 17, k === now ? '#fff' : '#10231c'); s.append(c, t); l.append(i, s); return l; }));
@@ -401,11 +418,12 @@ $('plclose').onclick = closePlace; $('plname').oninput = () => { if (!form.kind)
 $('plform').onsubmit = e => {
   e.preventDefault(); const name = $('plname').value.trim(); if (!name) { $('plsay').textContent = 'Type a name first.'; $('plname').focus(); return; } if (form.lon == null) return;
   const o = anchor({ id: form.own?.id || Date.now() + '', name, sub: $('plsub').value.trim(), kind: form.kind || kindOf({ name }), lon: form.lon, lat: form.lat }, form.km);
+  if (form.fresh) { o.photo = 'photo' + Date.now(); savePhoto(o.photo, form.fresh); } else if (form.photo) o.photo = form.photo; if (form.own?.photo && form.own.photo !== o.photo) dropPhoto(form.own.photo);
   if (form.own) own = own.map(x => x.id === o.id ? o : x); else { own.push(o); if (form.from) hidden.add(form.from.key); } // an edited automatic call-out becomes the person's own
   keepPlaces(); closePlace(); redo(form2km(o));
 };
 const form2km = o => { const s = route.starts[o.drive]; return s ? s[0] + o.at + route.km / 900 : undefined; };
-$('pldel').onclick = () => { if ($('pldel').textContent === 'Delete') { $('pldel').textContent = 'Tap again to delete'; return; } own = own.filter(x => x.id !== form.own.id); keepPlaces(); closePlace(); redo(); };
+$('pldel').onclick = () => { if ($('pldel').textContent === 'Delete') { $('pldel').textContent = 'Tap again to delete'; return; } dropPhoto(form.own.photo); own = own.filter(x => x.id !== form.own.id); keepPlaces(); closePlace(); redo(); };
 function tick(t) { if (!playing) return; const dt = Math.min(.1, (t - last) / 1000); last = t; p = qAt(Math.min(1, pickAt(route.clock, p) + dt / DUR())); if (p >= 1) playing = false; show(true); if (playing) requestAnimationFrame(tick); }
 $('play').onclick = () => { if (!route) return; if (form) closePlace(); if (!playing) { if (p >= 1) p = 0; playing = true; if (cams) loadAhead(cams, p); last = performance.now(); requestAnimationFrame(tick); } else playing = false; show(playing); };
 const seek = e => { const b = $('chart').getBoundingClientRect(); p = clamp((e.clientX - b.left) / b.width, 0, 1); show(true); };
@@ -458,18 +476,22 @@ function overlay(g, W, H, q, fade, live) { // fade 0 = driving, 1 = the whole ro
   };
   const soft = on => { g.shadowColor = on ? '#000c' : '#0000'; g.shadowBlur = on ? 10 * u : 0; };
 
+  const photo = (x, y, side) => { // x = left edge, or the centre when side is 2
+    if (!k.photo) return; const c = k.photo, b = 7 * u, mw = (tall ? inner : W * (PINX - .1) - m) - 2 * b, mh = (tall ? H * PINY - 56 * u : base - 215 * u) - y - 2 * b, f = Math.min(mw / c.width, mh / c.height), w = c.width * f, z = c.height * f, rise = (1 - smooth(0, .12, k.life)) * 26 * u; if (z < 20) return; if (side === 2) x -= w / 2 + b;
+    g.save(); g.globalAlpha = ka; g.translate(0, rise); g.shadowColor = '#000a'; g.shadowBlur = 22 * u; g.fillStyle = layout === 'a' ? '#14110b' : '#f6f2e8'; g.fillRect(x, y, w + 2 * b, z + 2 * b); g.shadowColor = '#0000'; g.shadowBlur = 0; g.imageSmoothingQuality = 'high'; g.drawImage(c, x + b, y + b, w, z); if (layout === 'a') ticks(x, y, w + 2 * b, z + 2 * b, ROAD); g.restore();
+  };
   if (layout === 'a') { // ---- Expedition: small technical text, thin panel, corner marks
     if (drive > 0) { g.globalAlpha = drive; const room = t.land ? inner - Math.min(inner * .42, bigW(t.land, 72 * v)) - 40 * v : inner; big(opt.title, m, top + 72 * v, 72 * v, room, C); if (t.when) small(t.when, m, top + 110 * v, 26 * v, dim, { gap: .06 });
       if (t.land) { small('Location', W - m, top, 25 * v, ROAD, { side: 1, gap: .2 }); big(t.land, W - m, top + 72 * v, 72 * v, inner * .42, C, 1); } }
     if (fade > 0) { g.globalAlpha = fade; const room = t.land ? inner - Math.min(inner * .42, bigW(t.land, 72 * v)) - 40 * v : inner; big(opt.title, m, top + 72 * v, 72 * v, room, C); if (t.when) small(t.when, m, top + 110 * v, 26 * v, dim, { gap: .06 }); if (t.land) { small('Location', W - m, top, 25 * v, ROAD, { side: 1, gap: .2 }); big(t.land, W - m, top + 72 * v, 72 * v, inner * .42, C, 1); } }
-    if (ka) { g.globalAlpha = ka; const y = top + 160 * v, z = 102 * v, w = Math.min(inner - 150 * v, Math.max(bigW(k.name, 56 * v), sub ? wide(sub.toUpperCase(), 21 * v, .12, T2, 600) : 0)), all = z + w + 42 * v; g.fillStyle = '#14110bdc'; g.fillRect(m, y, all, z); g.globalAlpha = ka * .16; g.fillStyle = ROAD; g.fillRect(m, y, z, z); g.globalAlpha = ka; icon(g, k.kind, m + z / 2, y + z / 2, 23 * v, ROAD); ticks(m, y, all, z, ROAD + 'a0'); big(k.name, m + z + 20 * v, y + (sub ? 57 : 71) * v, 56 * v, w + 1, C); if (sub) small(sub, m + z + 20 * v, y + 85 * v, 21 * v, ROAD, { f: T2, wt: 600, gap: .12, w: w + 1 }); }
+    if (ka) { g.globalAlpha = ka; const y = top + 160 * v, z = 102 * v, w = Math.min(inner - 150 * v, Math.max(bigW(k.name, 56 * v), sub ? wide(sub.toUpperCase(), 21 * v, .12, T2, 600) : 0)), all = z + w + 42 * v; g.fillStyle = '#14110bdc'; g.fillRect(m, y, all, z); g.globalAlpha = ka * .16; g.fillStyle = ROAD; g.fillRect(m, y, z, z); g.globalAlpha = ka; icon(g, k.kind, m + z / 2, y + z / 2, 23 * v, ROAD); ticks(m, y, all, z, ROAD + 'a0'); big(k.name, m + z + 20 * v, y + (sub ? 57 : 71) * v, 56 * v, w + 1, C); if (sub) small(sub, m + z + 20 * v, y + 85 * v, 21 * v, ROAD, { f: T2, wt: 600, gap: .12, w: w + 1 }); photo(m, y + z + 18 * v); }
     const pad = 22 * u, gh = 54 * u, ph = pad + gh + (n ? 88 * v + pad * .5 : pad), y = base - ph, gx = m + pad, gw = inner - 2 * pad; g.globalAlpha = 1; g.fillStyle = '#12100bc8'; g.fillRect(m, y, inner, ph); ticks(m, y, inner, ph, ROAD + 'a0'); profile(gx, y + pad, gw, gh, { dash: true }); g.globalAlpha = ca;
     cells.forEach(([val, label, blue], i) => { const end = n > 1 && i === n - 1, x = end ? gx + gw : gx + gw * i / Math.max(n - (n > 2 ? .45 : 0), 1), w = gw / n - 10 * u, side = end ? 1 : 0; small(label, x, y + pad + gh + 30 * v, 20 * v, blue ? SAND : ROAD, { side, gap: .13, w }); big(val, x, y + pad + gh + 79 * v, 54 * v, w, C, side); });
   } else if (layout === 'b') { // ---- Clean: no boxes, distance leads
     soft(true);
     if (drive > 0) { g.globalAlpha = drive; big(opt.title, m, top + 44 * v, 92 * v, inner * .7, C); small([t.land, t.when].filter(Boolean).join('  ·  '), m, top + 88 * v, 27 * v, C, { gap: .08, w: inner }); }
     if (fade > 0) { g.globalAlpha = fade; big(opt.title, m, top + 44 * v, 92 * v, inner, C); small([t.land, t.when].filter(Boolean).join('  ·  '), m, top + 88 * v, 27 * v, C, { gap: .08, w: inner }); }
-    if (ka) { g.globalAlpha = ka; const y = top + 176 * v; g.strokeStyle = ROAD; g.lineWidth = 3 * u; g.beginPath(); g.arc(m + 38 * v, y, 36 * v, 0, 7); g.stroke(); icon(g, k.kind, m + 38 * v, y, 18 * v, ROAD); big(k.name, m + 94 * v, y + (sub ? 8 : 21) * v, 60 * v, inner - 100 * v, C); if (sub) small(sub, m + 94 * v, y + 38 * v, 23 * v, ROAD, { f: T2, wt: 600, w: inner - 100 * v }); }
+    if (ka) { g.globalAlpha = ka; const y = top + 176 * v; g.strokeStyle = ROAD; g.lineWidth = 3 * u; g.beginPath(); g.arc(m + 38 * v, y, 36 * v, 0, 7); g.stroke(); icon(g, k.kind, m + 38 * v, y, 18 * v, ROAD); big(k.name, m + 94 * v, y + (sub ? 8 : 21) * v, 60 * v, inner - 100 * v, C); if (sub) small(sub, m + 94 * v, y + 38 * v, 23 * v, ROAD, { f: T2, wt: 600, w: inner - 100 * v }); soft(false); photo(m, y + 58 * v); soft(true); }
     g.globalAlpha = 1; const gh = 70 * u; soft(false); profile(m, base - gh, inner, gh, { line: true }); soft(true); g.globalAlpha = ca;
     const y = base - gh - 28 * u; let x = W - m; cells.slice(1).reverse().forEach(([val, label, blue]) => { const w = Math.max(bigW(val, 52 * v), wide(label.toUpperCase(), 21 * v, .1, T1, 500)); big(val, x, y, 52 * v, inner * .3, C, 1); small(label, x, y - 50 * v, 21 * v, blue ? SAND : dim, { side: 1, gap: .1 }); x -= w + 36 * v; });
     if (n) { big(cells[0][0], m, y, 118 * v, inner * .46, C); small(cells[0][1], m, y - 98 * v, 21 * v, dim, { gap: .1 }); } soft(false);
@@ -477,7 +499,7 @@ function overlay(g, W, H, q, fade, live) { // fade 0 = driving, 1 = the whole ro
     const X = W / 2; soft(true);
     if (drive > 0) { g.globalAlpha = drive; big(opt.title, X, top + 136 * v, 150 * v, inner, C, 2); small([t.land, t.when].filter(Boolean).join('  ·  '), X, top + 188 * v, 27 * v, C, { side: 2, gap: .08, w: inner }); }
     if (fade > 0) { g.globalAlpha = fade; big(opt.title, X, top + 136 * v, 150 * v, inner, C, 2); small([t.land, t.when].filter(Boolean).join('  ·  '), X, top + 188 * v, 27 * v, C, { side: 2, gap: .08, w: inner }); }
-    if (ka) { g.globalAlpha = ka; soft(false); const z = 96 * v, w = Math.min(inner - 130 * v, Math.max(bigW(k.name, 58 * v), sub ? wide(sub.toUpperCase(), 21 * v, .1, T2, 600) : 0)), all = z + w + 34 * v, x = X - all / 2, y = top + 276 * v; g.fillStyle = ROAD; g.beginPath(); g.roundRect(x, y, all, z, 10 * u); g.fill(); icon(g, k.kind, x + z / 2, y + z / 2, 24 * v, '#1a1408'); big(k.name, x + z + 4 * v, y + (sub ? 56 : 68) * v, 58 * v, w + 1, '#1a1408'); if (sub) small(sub, x + z + 4 * v, y + 82 * v, 21 * v, '#1a1408', { f: T2, wt: 600, gap: .1, w: w + 1 }); soft(true); }
+    if (ka) { g.globalAlpha = ka; soft(false); const z = 96 * v, w = Math.min(inner - 130 * v, Math.max(bigW(k.name, 58 * v), sub ? wide(sub.toUpperCase(), 21 * v, .1, T2, 600) : 0)), all = z + w + 34 * v, x = X - all / 2, y = top + 276 * v; g.fillStyle = ROAD; g.beginPath(); g.roundRect(x, y, all, z, 10 * u); g.fill(); icon(g, k.kind, x + z / 2, y + z / 2, 24 * v, '#1a1408'); big(k.name, x + z + 4 * v, y + (sub ? 56 : 68) * v, 58 * v, w + 1, '#1a1408'); if (sub) small(sub, x + z + 4 * v, y + 82 * v, 21 * v, '#1a1408', { f: T2, wt: 600, gap: .1, w: w + 1 }); photo(X, y + z + 18 * v, 2); soft(true); }
     g.globalAlpha = 1; const gh = 104 * u; soft(false); profile(0, base - gh, W, gh, { line: true }); soft(true); g.globalAlpha = ca; const cw = inner / (n || 1), y = base - gh - 34 * u;
     cells.forEach(([val, label, blue], i) => { const x = m + cw * (i + .5); big(val, x, y, 84 * v, cw - 20 * u, C, 2); small(label, x, y - 76 * v, 22 * v, blue ? SAND : ROAD, { side: 2, gap: .12, w: cw - 20 * u }); if (i) { g.fillStyle = '#ffffff40'; g.fillRect(m + cw * i, y - 92 * v, 1.6 * u, 92 * v); } }); soft(false);
   }
@@ -536,7 +558,7 @@ $('xclose').onclick = () => { if (job) { job.stop = true; if (job.url) URL.revok
 // ---------- start ----------
 options(); stylePanel(); makeRoute(); rebuild(); applyStyle(false);
 (async () => {
-  try { drives = await store('readonly', s => s.getAll()); if (drives.length) rebuild(); } catch {}
+  await loadPhotos(); try { drives = await store('readonly', s => s.getAll()); } catch {} if (drives.length || photos.size) rebuild();
   navigator.storage?.persist?.().catch(() => {});
   try { map = newMap('map', { pixelRatio: Math.min(2, devicePixelRatio || 1) }); } catch { return note('This browser cannot draw the map.'); }
   let warned = false; map.on('error', () => { if (!warned) { warned = true; note('Some map images did not load. Check your connection.'); } });
