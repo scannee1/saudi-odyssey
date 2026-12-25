@@ -3,7 +3,6 @@
 A web app that draws GPX drives on satellite images, plays them back and makes videos.
 
 - `index.html` holds the page and styles.
-- `towns.js` holds towns from GeoNames (CC BY 4.0), for place search without a signal.
 - `countries.js` holds simplified country borders from Natural Earth.
 - `track.js` reads GPX files and works out the figures.
 - `app.js` holds the map, camera, playback and video export.

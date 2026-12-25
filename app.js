@@ -262,7 +262,6 @@ function heads(h) { // day, date line, drive name
   return { day: h.t && shows('day') ? `Day ${String(dayOf(h.t) - dayOf(route.first) + 1).padStart(2, '0')}` : '', when: h.t && shows('date') ? `${fDate(h.t)}  ·  ${fTime(h.t)}` : '', drive: d.name, land: (route.P[h.i + 1] || route.P[h.i]).c || '' };
 }
 const card = h => { if (!shows('places')) return null; const c = route.cards.findLast(c => c.km <= h.km); if (!c) return null; const life = (pickAt(route.clock, h.km / route.km) - pickAt(route.clock, c.km / route.km)) * DUR() / 3.2; return life < 1 ? { ...c, life } : null; };
-function subtitle() { const r = route; if (!r) return ''; const t = r.on.filter(d => d.start), a = t.length ? fDate(t[0].start) : '', b = t.length ? fDate(Math.max(...t.map(d => d.end))) : ''; const day = a === b ? a : `${a} to ${b}`; return [day, r.on.length === 1 ? r.on[0].name : `${r.on.length} drives`].filter(Boolean).join(' · '); }
 function show(moveCam) {
   $('play').innerHTML = playing ? '<svg width="22" height="22" viewBox="0 0 22 22"><path d="M3 2h5v18H3zM14 2h5v18h-5z"/></svg>' : '<svg width="24" height="24" viewBox="0 0 24 24"><path d="M6 3l15 9-15 9z"/></svg>';
   $('play').setAttribute('aria-label', playing ? 'Pause' : 'Play'); chart();
@@ -380,51 +379,42 @@ function redo(at) { // rebuild the call-outs and stay at the same point
 const kmText = c => { const h = at(route.P, c.km), d = heads({ ...h }); return [h.t ? `Day ${dayOf(h.t) - dayOf(route.first) + 1}` : '', `km ${fKm(c.km)}`].filter(Boolean).join(', '); };
 function goTo(c) { scrollTo(0, 0); playing = false; p = clamp((c.km + route.km / 900) / route.km, 0, .999); show(true); }
 function placeList() {
-  const box = $('places'), tips = $('tips'); box.replaceChildren(); tips.replaceChildren(); $('tipbox').hidden = true; if (!route) return;
+  const box = $('places'); box.replaceChildren(); if (!route) return;
   for (const c of route.every) { const li = mk('li'), k = mk('input'), n = mk('button', 'n', c.name), e = mk('button', 'ed', 'Edit'); k.type = 'checkbox'; k.checked = !hidden.has(c.key); k.setAttribute('aria-label', 'Show ' + c.name); k.onchange = () => { k.checked ? hidden.delete(c.key) : hidden.add(c.key); keepPlaces(); redo(); };
     n.append(mk('span', '', [c.sub, kmText(c)].filter(Boolean).join(' · '))); n.title = 'Show on the map'; n.onclick = () => goTo(c); e.setAttribute('aria-label', 'Edit ' + c.name); e.onclick = () => openPlace(c); li.append(k, n, e); box.append(li); }
-  $('placehint').textContent = route.every.length ? 'Tap a name to see it on the map. Remove the tick to hide a call-out.' : 'Add the places you visited. Each one appears as a call-out when the pin reaches it.';
-  // Larger towns on the route that have no call-out yet
-  const have = new Set(route.every.map(c => c.name.toLowerCase())), found = []; const [[x0, y0], [x1, y1]] = route.box;
-  for (const [name, lon, lat, , pop] of window.TOWNS || []) { if (pop < 40 || lon < x0 - .1 || lon > x1 + .1 || lat < y0 - .1 || lat > y1 + .1 || have.has(name.toLowerCase())) continue; const q = passes({ lon, lat }, route)[0]; if (q.far < Math.min(12, 3 + Math.sqrt(pop) / 4)) found.push({ name, lon, lat, pop, km: q.km }); if (found.length > 11) break; }
-  if (found.length) { $('tipbox').hidden = false; for (const f of found.sort((a, b) => a.km - b.km)) { const b = mk('button', 'tip', '+ ' + f.name); b.onclick = () => { own.push(anchor({ id: Date.now() + '', name: f.name, sub: '', kind: 'city', lon: f.lon, lat: f.lat }, f.km)); keepPlaces(); redo(); }; tips.append(b); } }
+  $('placehint').textContent = route.every.length ? 'Tap a name to see it on the map. Remove the tick to hide a call-out.' : 'Tap a point on the trail to add a call-out.';
 }
 function anchor(o, km) { for (const id in route.starts) { const [k, len] = route.starts[id]; if (km >= k - 1e-6 && km <= k + len + 1e-6) { o.drive = id; o.at = km - k; } } return o; } // stays with its drive when other drives change
 let form = null, spot = null;
-function openPlace(c) {
+function openPlace(c, km) {
   if (!route) return; if (!$('sheet').hidden) openStyle(false); playing = false; form = { from: c || null, own: c?.own || null, kind: c?.kind || null, km: c?.km ?? null, lon: c?.lon, lat: c?.lat, passes: [] };
-  $('plname').value = c?.name || ''; $('plsub').value = c?.sub || ''; $('plfound').replaceChildren(); $('pltitle').textContent = c ? 'Edit place' : 'Add place'; $('pldel').hidden = !form.own; $('pldel').textContent = 'Delete'; $('plsay').textContent = '';
+  $('plname').value = c?.name || ''; $('plsub').value = c?.sub || ''; $('pltitle').textContent = c ? 'Edit place' : 'Add place'; $('pldel').hidden = !form.own; $('pldel').textContent = 'Delete'; $('plsay').textContent = '';
   $('plform').hidden = false; document.body.classList.add('placing'); scrollTo(0, 0); kinds();
-  if (!c && p > 0 && p < 1) { const h = at(route.P, route.km * p); locatePlace(h.lon, h.lat, h.km); } else if (c) { goTo(c); locatePlace(c.lon, c.lat, c.km); } else { show(false); locatePlace(null); }
+  if (c) { goTo(c); locatePlace(c.km, passes(c, route)); } else if (km != null) { show(false); setPlace(km); } else if (p > 0 && p < 1) { show(true); setPlace(p * route.km); } else { show(false); locatePlace(null); }
   if (!c) $('plname').focus({ preventScroll: true });
 }
 function closePlace() { form = null; $('plform').hidden = true; document.body.classList.remove('placing'); spot?.remove(); spot = null; $('addplace').focus({ preventScroll: true }); }
 function kinds() {
   const now = form.kind || kindOf({ name: $('plname').value }); $('plkinds').replaceChildren(...Object.entries(KIND_LABELS).map(([k, t]) => { const l = mk('label'), i = mk('input'), s = mk('span'), c = mk('canvas'); i.type = 'radio'; i.name = 'plkind'; i.checked = k === now; i.onchange = () => { form.kind = k; kinds(); }; c.width = c.height = 48; icon(c.getContext('2d'), k, 24, 24, 17, k === now ? '#fff' : '#10231c'); s.append(c, t); l.append(i, s); return l; }));
 }
-function locatePlace(lon, lat, km) { // km is given when the person chose a point on the route
-  if (lon == null) { $('plwhere').textContent = 'Type a name and tap Find, or tap the map.'; $('plpass').replaceChildren(); $('plsave').disabled = true; return; }
-  form.lon = lon; form.lat = lat; const ps = form.passes = passes({ lon, lat }, route); let best = ps[0]; if (km != null) { best = ps.reduce((a, b) => Math.abs(b.km - km) < Math.abs(a.km - km) ? b : a); if (Math.abs(best.km - km) > 1) best = { km, far: dist({ lon, lat }, at(route.P, km)) }; } form.km = best.km;
-  const far = best.far; $('plwhere').textContent = `${kmText({ km: form.km })}. ${far < 1 ? 'On the route.' : `${fKm(far)} km from the route.`}${far > 60 ? ' This is far away. Check the place.' : ''}`; $('plsave').disabled = false;
-  $('plpass').replaceChildren(); if (ps.length > 1) { $('plpass').append('You passed here more than once. Show it at: '); for (const q of ps.slice(0, 5)) { const b = mk('button', q.km === form.km ? 'on' : '', kmText(q)); b.type = 'button'; b.onclick = () => locatePlace(lon, lat, q.km); $('plpass').append(b); } }
-  if (mapOK) { if (!spot) { const e = mk('div', 'spot'); spot = new maplibregl.Marker({ element: e, draggable: true, anchor: 'bottom' }); spot.on('dragend', () => { const z = spot.getLngLat(); locatePlace(z.lng, z.lat); }); } spot.setLngLat([lon, lat]).addTo(map); }
+function onTrail(lon, lat, near) { // the closest point of the trail; near = stay on this visit when the trail passes twice
+  const ps = passes({ lon, lat }, route), q = near == null ? ps[0] : ps.reduce((a, b) => Math.abs(b.km - near) < Math.abs(a.km - near) ? b : a), step = route.km / 2000; let km = q.km, best = 1e9;
+  for (let k = Math.max(0, q.km - step * 2); k <= Math.min(route.km, q.km + step * 2); k += step / 40) { const d = dist({ lon, lat }, at(route.P, k)); if (d < best) { best = d; km = k; } }
+  return { km, ps };
 }
-const showSpot = () => { if (mapOK) map.easeTo({ center: [form.lon, form.lat], zoom: Math.max(map.getZoom(), 8), pitch: 0, bearing: 0, duration: 500 }); };
-async function findPlace() {
-  const q = $('plname').value.trim(), box = $('plfound'), me = form; if (q.length < 2) { $('plname').focus(); return; } box.replaceChildren(mk('div', '', 'Searching…')); $('plname').blur();
-  const plain = x => x.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f'’`-]/g, '').replace(/^(al|ar|as|ad|an|az) /, ''), k = plain(q); let hits = (window.TOWNS || []).filter(t => plain(t[0]).startsWith(k)).slice(0, 4).map(([name, lon, lat, c]) => ({ name, lon, lat, sub: 'Town, ' + c, kind: 'city' })), fault = false;
-  try { const [[x0, y0], [x1, y1]] = route.box, ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 9000); // one request for each tap on Find
-    const r = await fetch(`https://nominatim.openstreetmap.org/search?${new URLSearchParams({ q, format: 'jsonv2', limit: 8, 'accept-language': 'en', viewbox: [x0 - 1, y1 + 1, x1 + 1, y0 - 1] })}`, { signal: ctl.signal }); clearTimeout(t); if (!r.ok) throw 0;
-    for (const o of await r.json()) { const lon = +o.lon, lat = +o.lat, name = (o.name || o.display_name.split(',')[0]).slice(0, 60); if (hits.some(h => dist(h, { lon, lat }) < 6 && plain(h.name) === plain(name))) continue; const type = `${o.type || ''}`; hits.push({ name, lon, lat, sub: o.display_name.split(',').slice(1, 4).join(',').trim(), kind: /city|town|village|administrative/.test(type) ? 'city' : /volcano|crater/.test(type) ? 'volcano' : /peak/.test(type) ? 'peak' : null }); }
-  } catch { fault = true; }
-  if (form !== me) return; for (const h of hits) h.far = passes(h, route)[0].far; hits = hits.sort((a, b) => a.far - b.far).slice(0, 6);
-  box.replaceChildren(...hits.map(h => { const b = mk('button', '', h.name); b.type = 'button'; b.append(mk('span', '', `${h.sub ? h.sub + ' · ' : ''}${h.far < 1 ? 'on the route' : fKm(h.far) + ' km from the route'}`)); b.onclick = () => { if (h.kind && !form.kind) form.kind = h.kind; kinds(); locatePlace(h.lon, h.lat); showSpot(); box.replaceChildren(); }; return b; }));
-  if (!hits.length || fault) box.append(mk('div', '', (fault ? 'The online search did not answer. ' : 'No place found. ') + 'You can tap the map instead.')); if (!fault) box.append(mk('div', 'src', 'Search data: OpenStreetMap contributors'));
+function setPlace(km) { const h = at(route.P, km); form.lon = h.lon; form.lat = h.lat; locatePlace(km, passes(h, route)); }
+function locatePlace(km, ps = []) {
+  $('plpass').replaceChildren(); $('plsave').disabled = km == null; if (km == null) { $('plwhere').textContent = 'Tap a point on the trail.'; return; }
+  form.km = km; $('plwhere').textContent = `${kmText({ km })}. Tap another point on the trail to move it.`;
+  if (ps.length > 1) { $('plpass').append('You passed here more than once. Show it at: '); const now = ps.reduce((a, b) => Math.abs(b.km - km) < Math.abs(a.km - km) ? b : a); for (const q of ps.slice(0, 5)) { const b = mk('button', q === now ? 'on' : '', kmText(q)); b.type = 'button'; b.onclick = () => { form.km = q.km; locatePlace(q.km, ps); }; $('plpass').append(b); } }
+  if (mapOK) { if (!spot) { spot = new maplibregl.Marker({ element: mk('div', 'spot'), draggable: true, anchor: 'bottom' }); spot.on('dragend', () => { const z = spot.getLngLat(); setPlace(onTrail(z.lng, z.lat, form.km).km); }); } spot.setLngLat([form.lon, form.lat]).addTo(map); }
+}
+function tapTrail(e) {
+  if (!route) return; const { km } = onTrail(e.lngLat.lng, e.lngLat.lat, form?.km ?? (p > 0 && p < 1 ? p * route.km : null)), h = at(route.P, km), a = map.project([h.lon, h.lat]);
+  if (form) setPlace(km); else if (Math.hypot(a.x - e.point.x, a.y - e.point.y) < 28) openPlace(null, km);
 }
 $('addplace').onclick = () => openPlace(); $('pinBtn').onclick = () => { if (form) closePlace(); else openPlace(); };
-$('plclose').onclick = closePlace; $('plfind').onclick = findPlace; $('plname').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); findPlace(); } }; $('plname').oninput = () => { if (!form.kind) kinds(); };
-$('plpin').onclick = () => { const h = at(route.P, route.km * p); locatePlace(h.lon, h.lat, h.km); };
-$('plhere').onclick = () => { $('plsay').textContent = 'Reading your location…'; if (!navigator.geolocation) { $('plsay').textContent = 'This phone does not give its location.'; return; } navigator.geolocation.getCurrentPosition(g => { if (!form) return; $('plsay').textContent = ''; locatePlace(g.coords.longitude, g.coords.latitude); showSpot(); }, () => { $('plsay').textContent = 'The phone did not share its location. Allow it for this site in the iPhone settings.'; }, { enableHighAccuracy: true, timeout: 15000 }); };
+$('plclose').onclick = closePlace; $('plname').oninput = () => { if (!form.kind) kinds(); };
 $('plform').onsubmit = e => {
   e.preventDefault(); const name = $('plname').value.trim(); if (!name) { $('plsay').textContent = 'Type a name first.'; $('plname').focus(); return; } if (form.lon == null) return;
   const o = anchor({ id: form.own?.id || Date.now() + '', name, sub: $('plsub').value.trim(), kind: form.kind || kindOf({ name }), lon: form.lon, lat: form.lat }, form.km);
@@ -490,7 +480,7 @@ function overlay(g, W, H, q, fade, live) { // fade 0 = driving, 1 = the whole ro
     if (drive > 0) { g.globalAlpha = drive; name(m, top, 27 * v); big(day, m, top + 80 * v, 92 * v, inner * .55, C); if (t.when) small(t.when, m, top + 118 * v, 26 * v, dim, { gap: .06 });
       if (t.land) { small('Location', W - m, top, 25 * v, ROAD, { side: 1, gap: .2 }); big(t.land, W - m, top + 72 * v, 72 * v, inner * .42, C, 1); }
       if (share > 0) { g.globalAlpha = share * drive; const f = 23 * v, w = wide('OFF-ROAD', f, .16, T2, 600) + 62 * v, x = W - m - w, y = top + 94 * v, z = 44 * v; g.fillStyle = '#12100bd0'; g.fillRect(x, y, w, z); g.fillStyle = ROAD; g.fillRect(x, y, 5 * u, z); g.beginPath(); g.arc(x + 28 * v, y + z / 2, 6 * v, 0, 7); g.fill(); small('Off-road', x + 48 * v, y + 30.5 * v, f, C, { f: T2, wt: 600, gap: .16, w: 1e9 }); } }
-    if (fade > 0) { g.globalAlpha = fade; small('The whole route', m, top, 25 * v, ROAD, { gap: .2 }); big(opt.title, m, top + 80 * v, 92 * v, inner, C); small(subtitle(), m, top + 118 * v, 25 * v, dim, { gap: .06, w: inner }); }
+    if (fade > 0) { g.globalAlpha = fade; small('The whole route', m, top, 25 * v, ROAD, { gap: .2 }); big(opt.title, m, top + 80 * v, 92 * v, inner, C); }
     if (ka) { g.globalAlpha = ka; const y = top + 160 * v, z = 102 * v, w = Math.min(inner - 150 * v, Math.max(bigW(k.name, 56 * v), sub ? wide(sub.toUpperCase(), 21 * v, .12, T2, 600) : 0)), all = z + w + 42 * v; g.fillStyle = '#14110bdc'; g.fillRect(m, y, all, z); g.globalAlpha = ka * .16; g.fillStyle = ROAD; g.fillRect(m, y, z, z); g.globalAlpha = ka; icon(g, k.kind, m + z / 2, y + z / 2, 23 * v, ROAD); ticks(m, y, all, z, ROAD + 'a0'); big(k.name, m + z + 20 * v, y + (sub ? 57 : 71) * v, 56 * v, w + 1, C); if (sub) small(sub, m + z + 20 * v, y + 85 * v, 21 * v, ROAD, { f: T2, wt: 600, gap: .12, w: w + 1 }); }
     const pad = 22 * u, gh = 54 * u, ph = pad + gh + (n ? 88 * v + pad * .5 : pad), y = base - ph, gx = m + pad, gw = inner - 2 * pad; g.globalAlpha = 1; g.fillStyle = '#12100bc8'; g.fillRect(m, y, inner, ph); ticks(m, y, inner, ph, ROAD + 'a0'); profile(gx, y + pad, gw, gh, { dash: true }); g.globalAlpha = ca;
     cells.forEach(([val, label, blue], i) => { const end = n > 1 && i === n - 1, x = end ? gx + gw : gx + gw * i / Math.max(n - (n > 2 ? .45 : 0), 1), w = gw / n - 10 * u, side = end ? 1 : 0; small(label, x, y + pad + gh + 30 * v, 20 * v, blue ? SAND : ROAD, { side, gap: .13, w }); big(val, x, y + pad + gh + 79 * v, 54 * v, w, C, side); });
@@ -498,7 +488,7 @@ function overlay(g, W, H, q, fade, live) { // fade 0 = driving, 1 = the whole ro
     soft(true);
     if (drive > 0) { g.globalAlpha = drive; big(t.land || opt.title, m, top + 44 * v, 92 * v, inner * .7, C); small([t.day, t.when].filter(Boolean).join('  ·  ') || t.drive, m, top + 88 * v, 27 * v, C, { gap: .08, w: inner });
       if (share > 0) { g.globalAlpha = share * drive; const w = wide('OFF-ROAD', 25 * v, .14, T2, 600); g.fillStyle = SAND; g.beginPath(); g.arc(W - m - w - 20 * v, top + 10 * v, 7 * v, 0, 7); g.fill(); small('Off-road', W - m, top + 19 * v, 25 * v, SAND, { side: 1, f: T2, wt: 600, w: 1e9 }); } }
-    if (fade > 0) { g.globalAlpha = fade; big(opt.title, m, top + 44 * v, 92 * v, inner, C); small(subtitle(), m, top + 88 * v, 26 * v, C, { gap: .06, w: inner }); }
+    if (fade > 0) { g.globalAlpha = fade; big(opt.title, m, top + 44 * v, 92 * v, inner, C); }
     if (ka) { g.globalAlpha = ka; const y = top + 176 * v; g.strokeStyle = ROAD; g.lineWidth = 3 * u; g.beginPath(); g.arc(m + 38 * v, y, 36 * v, 0, 7); g.stroke(); icon(g, k.kind, m + 38 * v, y, 18 * v, ROAD); big(k.name, m + 94 * v, y + (sub ? 8 : 21) * v, 60 * v, inner - 100 * v, C); if (sub) small(sub, m + 94 * v, y + 38 * v, 23 * v, ROAD, { f: T2, wt: 600, w: inner - 100 * v }); }
     g.globalAlpha = 1; const gh = 70 * u; soft(false); profile(m, base - gh, inner, gh, { line: true }); soft(true); g.globalAlpha = ca;
     const y = base - gh - 28 * u; let x = W - m; cells.slice(1).reverse().forEach(([val, label, blue]) => { const w = Math.max(bigW(val, 52 * v), wide(label.toUpperCase(), 21 * v, .1, T1, 500)); big(val, x, y, 52 * v, inner * .3, C, 1); small(label, x, y - 50 * v, 21 * v, blue ? SAND : dim, { side: 1, gap: .1 }); x -= w + 36 * v; });
@@ -507,7 +497,7 @@ function overlay(g, W, H, q, fade, live) { // fade 0 = driving, 1 = the whole ro
     const X = W / 2; soft(true);
     if (drive > 0) { g.globalAlpha = drive; name(X, top - 2 * v, 27 * v, 2, inner * .8); big(day, X, top + 146 * v, 168 * v, inner * .9, C, 2); small([t.land, t.when].filter(Boolean).join('  ·  '), X, top + 188 * v, 27 * v, C, { side: 2, gap: .08, w: inner });
       if (share > 0) { g.globalAlpha = share * drive; const w = wide('OFF-ROAD', 24 * v, .14, T2, 600) + 44 * v; soft(false); g.fillStyle = SAND; g.beginPath(); g.roundRect(X - w / 2, top + 210 * v, w, 42 * v, 21 * v); g.fill(); small('Off-road', X, top + 239.5 * v, 24 * v, '#0b1418', { side: 2, f: T2, wt: 600, w: 1e9 }); soft(true); } }
-    if (fade > 0) { g.globalAlpha = fade; small('The whole route', X, top - 2 * v, 26 * v, ROAD, { side: 2, gap: .2 }); big(opt.title, X, top + 136 * v, 150 * v, inner, C, 2); small(subtitle(), X, top + 184 * v, 26 * v, C, { side: 2, gap: .06, w: inner }); }
+    if (fade > 0) { g.globalAlpha = fade; small('The whole route', X, top - 2 * v, 26 * v, ROAD, { side: 2, gap: .2 }); big(opt.title, X, top + 136 * v, 150 * v, inner, C, 2); }
     if (ka) { g.globalAlpha = ka; soft(false); const z = 96 * v, w = Math.min(inner - 130 * v, Math.max(bigW(k.name, 58 * v), sub ? wide(sub.toUpperCase(), 21 * v, .1, T2, 600) : 0)), all = z + w + 34 * v, x = X - all / 2, y = top + 276 * v; g.fillStyle = ROAD; g.beginPath(); g.roundRect(x, y, all, z, 10 * u); g.fill(); icon(g, k.kind, x + z / 2, y + z / 2, 24 * v, '#1a1408'); big(k.name, x + z + 4 * v, y + (sub ? 56 : 68) * v, 58 * v, w + 1, '#1a1408'); if (sub) small(sub, x + z + 4 * v, y + 82 * v, 21 * v, '#1a1408', { f: T2, wt: 600, gap: .1, w: w + 1 }); soft(true); }
     g.globalAlpha = 1; const gh = 104 * u; soft(false); profile(0, base - gh, W, gh, { line: true }); soft(true); g.globalAlpha = ca; const cw = inner / (n || 1), y = base - gh - 34 * u;
     cells.forEach(([val, label, blue], i) => { const x = m + cw * (i + .5); big(val, x, y, 84 * v, cw - 20 * u, C, 2); small(label, x, y - 76 * v, 22 * v, blue ? SAND : ROAD, { side: 2, gap: .12, w: cw - 20 * u }); if (i) { g.fillStyle = '#ffffff40'; g.fillRect(m + cw * i, y - 92 * v, 1.6 * u, 92 * v); } }); soft(false);
@@ -571,7 +561,7 @@ options(); stylePanel(); makeRoute(); rebuild(); applyStyle(false);
   navigator.storage?.persist?.().catch(() => {});
   try { map = newMap('map', { pixelRatio: Math.min(2, devicePixelRatio || 1) }); } catch { return note('This browser cannot draw the map.'); }
   let warned = false; map.on('error', () => { if (!warned) { warned = true; note('Some map images did not load. Check your connection.'); } });
-  map.on('click', e => { if (form) locatePlace(e.lngLat.lng, e.lngLat.lat); });
+  map.on('click', tapTrail);
   map.on('dragstart', () => { if (playing) { playing = false; show(false); } });
   await ready(map); await Promise.race([document.fonts.load('600 26px Saira'), new Promise(r => setTimeout(r, 2500))]).catch(() => {});
   mapOK = true; setLook(map); setTerrain(map); fill(map); frame(); show(false);
