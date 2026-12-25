@@ -14,17 +14,18 @@ const FONT_LABELS = { bebas: 'Bebas', saira: 'Saira', oswald: 'Oswald', rajdhani
 const LAYOUTS = { a: 'Expedition', b: 'Clean', c: 'Bold' };
 // Small text: [labels, descriptions]
 const SMALLS = { tech: ['Share Tech Mono', 'Montserrat'], clean: ['Saira', 'Saira'], round: ['Montserrat', 'Montserrat'] }, SMALL_LABELS = { tech: 'Technical', clean: 'Clean', round: 'Round' };
-const SHOWS = { date: 'Date and time', km: 'Distance', ele: 'Height', off: 'Off-road distance', places: 'Place names' };
+const SHOWS = { date: 'Date and time', km: 'Distance', ele: 'Height', places: 'Place names' };
 const STYLE = { layout: 'a', small: 'tech', font: 'bebas', size: 100, text: '#f6f2e8', road: '#f2ac3c', sand: '#35c5f0', glow: 60, dark: 55, width: 2.8, hide: [] };
 let ROAD, SAND; const shows = k => !opt.hide.includes(k), fontOf = () => FONTS[opt.font] || FONTS.bebas;
 const SHAPES = { reel: ['Reel 9:16', 1080, 1920], square: ['Square 1:1', 1080, 1080], wide: ['Wide 16:9', 1920, 1080] };
 const CAMS = { above: 'Flat map', whole: 'Whole route', flight: 'Tilted flight', follow: 'Low behind' };
 const tilted = () => opt.cam === 'flight' || opt.cam === 'follow';
-// Automatic length: about 60 km a second on roads and 20 km a second off-road, with a pause at each place.
-const DUR = () => { if (opt.dur !== 'auto') return +opt.dur; const o = route.off.at(-1); return Math.round(clamp(8 + (route.km - o) / 60 + o / 20 + route.cards.length * 1.6, 20, 120)); };
+// Automatic length: about 40 km a second, with a pause at each place.
+const DUR = () => { if (opt.dur !== 'auto') return +opt.dur; return Math.round(clamp(8 + route.km / 40 + route.cards.length * 1.6, 20, 120)); };
 const saved = read(); if (!(saved.v >= 3)) for (const k of ['cam', 'look', 'line', ...Object.keys(STYLE)]) delete saved[k]; // version 3 starts everyone on the new style
 if (saved.v < 4) for (const k of ['cam', 'dur', 'steady', 'zoom']) delete saved[k]; // version 4 starts everyone on the flat, slow camera
-const opt = Object.assign({ title: 'Saudi Odyssey', cam: 'above', look: 'dusk', shape: 'reel', dur: 'auto', d3: true, line: 'surface', quality: 'full', zoom: 0, steady: false }, STYLE, saved, { v: 4 }); if (!Array.isArray(opt.hide)) opt.hide = [];
+if (!(saved.v >= 5)) for (const k of ['line', 'sand']) delete saved[k]; // version 5: one blue route
+const opt = Object.assign({ title: 'Saudi Odyssey', cam: 'above', look: 'dusk', shape: 'reel', dur: 'auto', d3: true, line: 'surface', quality: 'full', zoom: 0, steady: false }, STYLE, saved, { v: 5 }); if (!Array.isArray(opt.hide)) opt.hide = [];
 if (!LOOKS[opt.look]) opt.look = 'dusk'; ROAD = opt.road; SAND = opt.sand;
 function read() { try { return JSON.parse(localStorage.odyssey || '{}'); } catch { return {}; } }
 function keep() { try { localStorage.odyssey = JSON.stringify(opt); } catch {} }
@@ -69,13 +70,6 @@ function cleanHeight(d) { // drop sudden false heights: more than 60 m plus 180 
   for (let j = good + 1; j < P.length; j++) P[j].e = e0;
   let ref = P[0].e; d.climb = 0; d.high = P.reduce((m, q) => Math.max(m, q.e), -1e9); for (const q of P) { if (q.brk) ref = q.e; else if (q.e - ref >= 5) { d.climb += q.e - ref; ref = q.e; } else if (q.e < ref) ref = q.e; }
 }
-function surface(d) { // off-road: set by hand, or a mean moving speed under 55 km/h across 5 km
-  const s = d.surf || 'auto', P = d.pts; if (s !== 'auto' || !d.timed) return P.forEach(q => q.o = s === 'off');
-  const sum = [0]; for (let i = 1; i < P.length; i++) sum[i] = sum[i - 1] + (P[i].v || 0) * (P[i].km - P[i - 1].km);
-  // Off-road starts below 45 km/h and ends above 65 km/h. A stretch under 4 km joins the one before it.
-  let a = 0, b = 0, on = null; for (const q of P) { while (P[a].km < q.km - 2.5) a++; while (b < P.length - 1 && P[b + 1].km <= q.km + 2.5) b++; const k = P[b].km - P[a].km, v = k > 0 ? (sum[b] - sum[a]) / k : 0; if (on === null) on = v < 55; else if (v < 45) on = true; else if (v > 65) on = false; q.o = on; }
-  for (let i = 0, was = null; i < P.length;) { let j = i; while (j < P.length && P[j].o === P[i].o) j++; if (was !== null && j < P.length && P[j].km - P[i].km < 4) for (let k = i; k < j; k++) P[k].o = was; else was = P[i].o; i = j; }
-}
 function country(o) {
   for (const [name, rings] of window.COUNTRIES || []) for (const r of rings) {
     let on = false; for (let i = 0, j = r.length - 1; i < r.length; j = i++) if ((r[i][1] > o.lat) !== (r[j][1] > o.lat) && o.lon < (r[j][0] - r[i][0]) * (o.lat - r[i][1]) / (r[j][1] - r[i][1]) + r[i][0]) on = !on;
@@ -85,7 +79,6 @@ function country(o) {
 const KINDS = [['camp', /camp|night|sleep|bivouac|tent|overnight|glamp/i], ['flag', /border|crossing|start|finish|\bend\b|customs/i], ['fuel', /fuel|petrol|gas station|diesel|adnoc|aramco|station/i], ['volcano', /volcan|crater|harrat|lava/i], ['peak', /jebel|jabal|mount|peak|summit|dune/i], ['view', /view|lookout|photo|panorama/i], ['water', /oasis|lake|beach|\bsea\b|spring|waterfall|corniche|pool/i], ['food', /restaurant|cafe|coffee|lunch|dinner|breakfast|kabsa/i], ['site', /museum|fort|castle|petra|temple|ruin|hegra|tomb|old town|heritage|mosque|rock art|wadi rum|alula|dadan|palace/i]];
 const KIND_LABELS = { pin: 'Pin', city: 'City', volcano: 'Volcano', peak: 'Mountain', camp: 'Camp', site: 'Landmark', view: 'View', water: 'Water', food: 'Food', fuel: 'Fuel', flag: 'Flag' };
 const kindOf = w => (KINDS.find(([, x]) => x.test(w.sym || '')) || KINDS.find(([, x]) => x.test(w.name)) || ['pin'])[0];
-const PACE = 3.5; // an off-road kilometre gets this much more screen time than a road kilometre
 const dayOf = t => Math.floor((t + 108e5) / 864e5); // Saudi calendar day
 let own = [], hidden = new Set(); try { own = JSON.parse(localStorage.odysseyPlaces || '[]'); hidden = new Set(JSON.parse(localStorage.odysseyHidden || '[]')); } catch {}
 function keepPlaces() { try { localStorage.odysseyPlaces = JSON.stringify(own); localStorage.odysseyHidden = JSON.stringify([...hidden]); } catch { note('This browser cannot save places.'); } }
@@ -97,19 +90,18 @@ function passes(o, r) { // each time the route comes near a place, nearest point
 let routes = 0;
 function makeRoute() {
   const on = order(shown().filter(d => d.on)); if (!on.length) { route = null; return; }
-  on.forEach(cleanHeight); on.forEach(surface); const { P, km } = join(on), timed = on.every(d => d.timed), hasEle = on.every(d => d.hasEle);
+  on.forEach(cleanHeight); const { P, km } = join(on), timed = on.every(d => d.timed), hasEle = on.every(d => d.hasEle);
   const vs = P.map(q => q.v || 0).sort((a, b) => a - b), vmax = timed ? Math.max(10, Math.ceil(vs[Math.floor(vs.length * .95)] / 10) * 10) : 0;
-  const bySpeed = opt.line === 'speed' && timed, bin = i => !bySpeed ? (P[i].o ? 1 : 0) : Math.round(clamp((P[i].v || 0) / vmax, 0, 1) * 7);
+  const bySpeed = opt.line === 'speed' && timed, bin = i => !bySpeed ? 0 : Math.round(clamp((P[i].v || 0) / vmax, 0, 1) * 7);
   const feats = [], maxLen = Math.max(4, P.length / 120); let s = 0;
   for (let i = 1; i < P.length; i++) {
     const end = i === P.length - 1, stop = end || P[i + 1].brk;
     if (P[i].brk) { s = i; continue; }
-    if (stop || bin(i + 1) !== bin(i) || i - s >= maxLen) { feats.push({ s, e: i, c: bySpeed ? colour(bin(s) / 7) : bin(i) ? SAND : ROAD }); s = i; }
+    if (stop || bin(i + 1) !== bin(i) || i - s >= maxLen) { feats.push({ s, e: i, c: bySpeed ? colour(bin(s) / 7) : SAND }); s = i; }
   }
   const lines = []; let cur = [];
   P.forEach(q => { if (q.brk) { lines.push(cur); cur = []; } cur.push([q.lon, q.lat]); }); lines.push(cur);
   const lo = P.map(q => q.lon), la = P.map(q => q.lat);
-  const off = [0]; for (let i = 1; i < P.length; i++) off[i] = off[i - 1] + (P[i].o && !P[i].brk ? P[i].km - P[i - 1].km : 0);
   const dated = shown().filter(d => d.start).sort((x, y) => x.start - y.start); let first = on.find(d => d.start)?.start ?? Infinity; // day 1 is the first drive of this trip; a gap over 4 days starts a new trip
   for (let i = dated.length - 1; i > 0; i--) if (dated[i].start <= first && dated[i].start - dated[i - 1].end < 4 * 864e5) first = Math.min(first, dated[i - 1].start);
   const cards = [], loose = [];
@@ -121,11 +113,11 @@ function makeRoute() {
   const every = cards.splice(0), starts = {}; { let k = 0; for (const d of on) { starts[d.id] = [k, d.km]; k += d.km; } }
   for (const o of own) { const s = starts[o.drive]; let k = s ? s[0] + clamp(o.at, 0, s[1]) : null; if (k == null) { const q = passes(o, { P, km })[0]; if (q && q.far <= 40) k = q.km; } if (k != null) every.push({ km: k, name: o.name, sub: o.sub || '', kind: o.kind, lon: o.lon, lat: o.lat, key: 'own:' + o.id, own: o }); }
   every.sort((a, b) => a.km - b.km); cards.push(...every.filter(c => !hidden.has(c.key)));
-  route = { id: ++routes, every, starts, bySpeed, off, first, cards, loose, P, km, timed, hasEle, vmax, feats, on, lines: lines.filter(l => l.length > 1),
+  route = { id: ++routes, every, starts, bySpeed, first, cards, loose, P, km, timed, hasEle, vmax, feats, on, lines: lines.filter(l => l.length > 1),
     box: [[Math.min(...lo), Math.min(...la)], [Math.max(...lo), Math.max(...la)]] }; timing(DUR());
 }
 function timing(dur) { // flow: relative speed along the route. clock: share of the time used at each point.
-  const r = route, soft = clamp(N * 2.5 / dur, N / 60, N / 12), slow = blur(Array.from({ length: N + 1 }, (_, i) => r.P[locate(r.P, r.km * i / N)].o ? PACE : 1), soft);
+  const r = route, soft = clamp(N * 2.5 / dur, N / 60, N / 12), slow = blur(Array.from({ length: N + 1 }, () => 1), soft);
   const sum = slow.reduce((a, b) => a + b), hold = Math.min(1.5, dur * .35 / (r.cards.length || 1)), free = dur - hold * r.cards.length; r.slow = slow; r.flow = slow.map(x => sum / (N + 1) / x * dur / free);
   const cost = slow.slice(); for (const c of r.cards) { const at = c.km / r.km * N, w = Array.from({ length: 13 }, (_, k) => Math.exp(-((k - 6) ** 2) / 10)), t = w.reduce((a, b) => a + b), k0 = clamp(Math.round(at) - 4, 0, N - 12); w.forEach((x, k) => cost[k0 + k] += x / t * hold / free * sum); }
   const c = [0]; for (let i = 1; i <= N; i++) c[i] = c[i - 1] + (cost[i] + cost[i - 1]) / 2; r.clock = c.map(x => x / c[N]);
@@ -211,8 +203,8 @@ function plan(map, dur, pad) {
   timing(dur); const r = route, el = map.getContainer(), W = el.clientWidth, H = el.clientHeight, w = Math.min(W, H * .8);
   const c = map.cameraForBounds(r.box, { padding: pad, bearing: 0, pitch: 0, maxZoom: 15 }) || { center: { lng: r.box[0][0], lat: r.box[0][1] }, zoom: 5 };
   const lat = (r.box[0][1] + r.box[1][1]) / 2, world = 40075.016 * Math.cos(lat * Math.PI / 180), zoomOf = v => Math.log2(world * w / (512 * v)), wide = world * w / (512 * 2 ** c.zoom);
-  // The view is about 55 km wide off-road and 100 km on roads. It is smaller for a short drive, and larger if the pin would move too fast.
-  const base = clamp(wide * .4, 1.5, 55), speed = r.km / dur, view = r.flow.map((f, i) => { const road = (PACE - r.slow[i]) / (PACE - 1); return Math.max(speed * f / .22, base * (1 + .8 * road)); }), mid = Math.exp(view.reduce((a, v) => a + Math.log(v), 0) / view.length);
+  // The view is about 70 km wide. It is smaller for a short drive, and larger if the pin would move too fast.
+  const base = clamp(wide * .4, 1.5, 55), speed = r.km / dur, view = r.flow.map((f, i) => { return Math.max(speed * f / .22, base * 1.3); }), mid = Math.exp(view.reduce((a, v) => a + Math.log(v), 0) / view.length);
   const zoom = blur(view.map(v => clamp(zoomOf(opt.steady ? mid : v) + opt.zoom, c.zoom, 16.5)), clamp(N * 2 / dur, 8, N / 14)), zmin = Math.min(...zoom), zmax = Math.max(...zoom);
   // The centre follows a smoothed route, so small bends do not move the map. The pin must stay clear of the panels.
   const raw = Array.from({ length: N + 1 }, (_, i) => at(r.P, r.km * i / N)), span = world * w / (512 * 2 ** ((zmin + zmax) / 2)); let sig = clamp(span * .35 / r.km * N, 2, N / 10), lon, la;
@@ -247,11 +239,9 @@ function draw(map, q, cam) {
 let map, mapOK = false; const PAD = () => $('stage').clientHeight > 460 ? { top: 130, bottom: 150, left: 34, right: 34 } : { top: 50, bottom: 60, left: 40, right: 40 };
 function note(t) { $('note').hidden = !t; $('note').textContent = t || ''; clearTimeout(note.t); if (t) note.t = setTimeout(() => $('note').hidden = true, 9000); }
 function figures(h) { // value, label, blue
-  const r = route, a = []; if (shows('km')) a.push([fKm(h.km) + ' km', 'Distance']); if (r.timed && r.bySpeed) a.push([Math.round(h.v || 0) + ' km/h', 'Speed']); if (r.hasEle && shows('ele')) a.push([Math.round(h.e).toLocaleString('en-GB') + ' m', 'Elevation']); if (r.off.at(-1) > 0 && shows('off')) a.push([fKm(offAt(h)) + ' km', 'Off-road', 1]); return a;
+  const r = route, a = []; if (shows('km')) a.push([fKm(h.km) + ' km', 'Distance']); if (r.timed && r.bySpeed) a.push([Math.round(h.v || 0) + ' km/h', 'Speed']); if (r.hasEle && shows('ele')) a.push([Math.round(h.e).toLocaleString('en-GB') + ' m', 'Elevation']); return a;
 }
-function totals() { const r = route, d = r.on, a = []; if (shows('km')) a.push([fKm(r.km) + ' km', 'Distance']); if (r.timed) a.push([fDur(d.reduce((s, x) => s + x.moving, 0)), 'Moving time']); if (r.hasEle && shows('ele')) a.push([Math.round(Math.max(...d.map(x => x.high))).toLocaleString('en-GB') + ' m', 'Highest']); if (r.off.at(-1) > 0 && shows('off')) a.push([fKm(r.off.at(-1)) + ' km', 'Off-road', 1]); return a; }
-const offAt = h => route.off[h.i] + (route.P[h.i + 1]?.o && !route.P[h.i + 1].brk ? Math.max(0, h.km - route.P[h.i].km) : 0);
-const isOff = h => !!(route.P[h.i + 1] || route.P[h.i]).o;
+function totals() { const r = route, d = r.on, a = []; if (shows('km')) a.push([fKm(r.km) + ' km', 'Distance']); if (r.timed) a.push([fDur(d.reduce((s, x) => s + x.moving, 0)), 'Moving time']); if (r.hasEle && shows('ele')) a.push([Math.round(Math.max(...d.map(x => x.high))).toLocaleString('en-GB') + ' m', 'Highest']); return a; }
 function heads(h) { // day, date line, drive name
   let k = 0, d = route.on[0]; for (const x of route.on) { d = x; if (h.km <= (k += x.km)) break; }
   return { when: h.t && shows('date') ? `${fDate(h.t)}  ·  ${fTime(h.t)}` : '', drive: d.name, land: (route.P[h.i + 1] || route.P[h.i]).c || '' };
@@ -276,7 +266,7 @@ function chart() {
   g.setTransform(D, 0, 0, D, 0, 0); g.clearRect(0, 0, W, H); if (!route) return; const r = route;
   if (r.prof?.W !== W) { r.prof = { W, q: Array.from({ length: Math.ceil(W / 3) }, (_, i) => at(r.P, r.km * i / (Math.ceil(W / 3) - 1))) }; }
   const Q = r.prof.q, x = p * W, es = Q.map(q => q.e), lo = Math.min(...es), hi = Math.max(...es, lo + 20);
-  if (r.timed || r.hasEle) Q.forEach((q, i) => { const px = i * W / (Q.length - 1), f = r.hasEle ? .15 + .85 * (q.e - lo) / (hi - lo) : clamp(q.v / r.vmax, .04, 1); g.globalAlpha = px <= x ? 1 : .35; g.fillStyle = r.bySpeed ? colour(q.v / r.vmax) : r.P[q.i].o ? SAND : ROAD; g.fillRect(px - 1, H - f * (H - 6), 2, f * (H - 6)); });
+  if (r.timed || r.hasEle) Q.forEach((q, i) => { const px = i * W / (Q.length - 1), f = r.hasEle ? .15 + .85 * (q.e - lo) / (hi - lo) : clamp(q.v / r.vmax, .04, 1); g.globalAlpha = px <= x ? 1 : .35; g.fillStyle = r.bySpeed ? colour(q.v / r.vmax) : SAND; g.fillRect(px - 1, H - f * (H - 6), 2, f * (H - 6)); });
   else { g.globalAlpha = .35; g.fillStyle = '#fff'; g.fillRect(0, H / 2 - 3, W, 6); g.globalAlpha = 1; g.fillStyle = ROAD; g.fillRect(0, H / 2 - 3, x, 6); }
   g.globalAlpha = 1; g.fillStyle = '#fff'; g.fillRect(clamp(x - 1.5, 0, W - 3), 0, 3, H);
 }
@@ -284,7 +274,7 @@ function keyRow() {
   const r = route;
   const key = $('key'); key.replaceChildren();
   const add = (t, c) => { const e = mk('span', '', t); if (c) { const b = mk('i', 'sw'); b.style.background = c; e.prepend(b); } key.append(e); };
-  if (r) { if (r.bySpeed) { add('0'); key.append(mk('span', 'ramp')); add(`${r.vmax} km/h`); } else { add('Road', ROAD); add('Off-road', SAND); }
+  if (r) { if (r.bySpeed) { add('0'); key.append(mk('span', 'ramp')); add(`${r.vmax} km/h`); } else { }
     if (r.on.some(d => d.sample || d.straight)) add('Straight lines between points. Not for navigation.'); else if (r.hasEle) add('Bars show ground height'); } else add('Tick a drive to show it');
 }
 function rebuild() {
@@ -297,7 +287,6 @@ function stats() {
   const o = $('stats'); o.replaceChildren(); if (!route) return; const d = route.on, sum = k => d.reduce((s, x) => s + (x[k] || 0), 0), a = [['Distance', fKm(route.km), 'km', d.length > 1 ? `${d.length} drives` : '']];
   if (d.some(x => x.timed)) { const t = d.filter(x => x.timed), mv = sum('moving'), km = t.reduce((s, x) => s + x.km, 0), H = d.flatMap(x => x.halts), long = H.reduce((m, h) => Math.max(m, h.end - h.start), 0);
     a.push(['Moving time', fDur(mv), '', `Stopped ${fDur(sum('stopped'))}`], ['Moving average', mv ? Math.round(km / (mv / 3.6e6)) : 0, 'km/h', ''], ['Top speed', Math.round(Math.max(...t.map(x => x.top))), 'km/h', 'Over 10 seconds or more'], ['Halts', H.length, '', long ? `Longest ${fDur(long)}` : '2 minutes or more']); }
-  if (route.off.at(-1) > 0) a.push(['Off-road', fKm(route.off.at(-1)), 'km', d.some(x => x.timed && (x.surf || 'auto') === 'auto') ? 'Estimated from speed' : '']);
   if (d.some(x => x.hasEle)) a.push(['Highest point', Math.round(Math.max(...d.filter(x => x.hasEle).map(x => x.high))), 'm', ''], ['Total climb', Math.round(sum('climb')).toLocaleString('en-GB'), 'm', '']);
   for (const [k, n, u, s] of a) { const w = mk('div'), dd = mk('dd'); dd.append(mk('span', 'num', n), u ? ' ' + u : ''); if (s) dd.append(mk('small', '', s)); w.append(mk('dt', '', k), dd); o.append(w); }
 }
@@ -306,8 +295,7 @@ function list() {
     const li = mk('li'), c = mk('input'); c.type = 'checkbox'; c.checked = d.on; c.setAttribute('aria-label', 'Show ' + d.name); c.onchange = () => { d.on = c.checked; if (!d.sample) save(d); rebuild(); };
     const n = mk('button', 'n', d.name); n.append(mk('span', '', [d.sample ? 'Sample, not a real track' : d.straight ? 'Points only' : d.timed ? `${fDate(d.start)}, ${fTime(d.start)}` : 'Planned, no times', fKm(d.km) + ' km'].join(' · ')));
     n.title = 'Show this drive only'; n.onclick = () => { shown().forEach(x => { const was = x.on; x.on = x === d; if (was !== x.on && !x.sample) save(x); }); rebuild(); };
-    li.append(c, n); if (!d.sample) { const u = mk('select'); u.setAttribute('aria-label', 'Surface for ' + d.name); for (const [v, t] of [['auto', 'Auto'], ['road', 'Road'], ['off', 'Off-road']]) u.append(new Option(t, v, false, (d.surf || 'auto') === v)); u.onchange = () => { d.surf = u.value; save(d); rebuild(); }; li.append(u);
-      const x = mk('button', 'x', '×'); x.setAttribute('aria-label', 'Remove ' + d.name); x.onclick = () => { if (!x.classList.contains('sure')) { x.classList.add('sure'); x.textContent = 'Delete'; setTimeout(() => { x.classList.remove('sure'); x.textContent = '×'; }, 3500); return; } drives = drives.filter(q => q !== d); store('readwrite', s => s.delete(d.id)).catch(() => {}); rebuild(); }; li.append(x); } return li;
+    li.append(c, n); if (!d.sample) { const x = mk('button', 'x', '×'); x.setAttribute('aria-label', 'Remove ' + d.name); x.onclick = () => { if (!x.classList.contains('sure')) { x.classList.add('sure'); x.textContent = 'Delete'; setTimeout(() => { x.classList.remove('sure'); x.textContent = '×'; }, 3500); return; } drives = drives.filter(q => q !== d); store('readwrite', s => s.delete(d.id)).catch(() => {}); rebuild(); }; li.append(x); } return li;
   }));
   $('drivehint').textContent = drives.length ? 'Tap a name to show that drive only. Drives stay on this phone. Keep your original GPX files.' : 'Add your GPX files to replace the sample. You can choose many files at once.';
 }
@@ -341,7 +329,7 @@ function zoomBox() {
 $('zoomOut').onclick = () => setZoom(opt.zoom - .5); $('zoomIn').onclick = () => setZoom(opt.zoom + .5);
 function options() {
   const seg = (key, legend, items) => { const f = mk('fieldset', 'seg'), d = mk('div'); f.append(mk('legend', '', legend), d); for (const [v, t] of items) { const l = mk('label'), i = mk('input'); i.type = 'radio'; i.name = key; i.checked = String(opt[key]) === String(v); i.onchange = () => { opt[key] = v; keep(); if (key === 'look') { const L = LOOKS[v]; Object.assign(opt, { glow: L.glow, dark: L.dark, width: L.width }); keep(); stylePanel(); } if (key === 'line') return rebuild(); if (mapOK) { if (key === 'look') setLook(map); if (route && (key === 'dur' || key === 'cam' || key === 'steady')) { cams = plan(map, DUR(), PAD()); if (p > 0 && p < 1) show(true); } } }; l.append(i, mk('span', '', t)); d.append(l); } return f; };
-  $('opts').append(seg('cam', 'Camera', Object.entries(CAMS)), zoomBox(), seg('steady', 'Zoom during the drive', [[false, 'Closer off-road'], [true, 'Always the same']]), seg('look', 'Look', Object.entries(LOOKS).map(([k, v]) => [k, v.label])), seg('line', 'Line colour', [['surface', 'Road and off-road'], ['speed', 'Speed']]), seg('dur', 'Length', [['auto', 'Automatic'], [15, '15 s'], [30, '30 s'], [60, '60 s'], [90, '90 s'], [120, '120 s']]), seg('quality', 'Quality', [['full', 'Full, 1080p'], ['quick', 'Quick, 720p']]), seg('shape', 'Shape', Object.entries(SHAPES).map(([k, v]) => [k, v[0]])));
+  $('opts').append(seg('cam', 'Camera', Object.entries(CAMS)), zoomBox(), seg('look', 'Look', Object.entries(LOOKS).map(([k, v]) => [k, v.label])), seg('line', 'Line colour', [['surface', 'One colour'], ['speed', 'Speed']]), seg('dur', 'Length', [['auto', 'Automatic'], [15, '15 s'], [30, '30 s'], [60, '60 s'], [90, '90 s'], [120, '120 s']]), seg('quality', 'Quality', [['full', 'Full, 1080p'], ['quick', 'Quick, 720p']]), seg('shape', 'Shape', Object.entries(SHAPES).map(([k, v]) => [k, v[0]])));
 }
 const smallFonts = () => { const [a, b] = SMALLS[opt.small] || SMALLS.tech; return [`500 30px "${a}"`, `600 30px "${b}"`, '400 20px Saira']; };
 let applied = '';
@@ -360,7 +348,7 @@ function stylePanel() {
   const sf = fs('Font for small text'); for (const k in SMALLS) { const [l, t] = pill('radio', 'small', SMALL_LABELS[k], opt.small === k, () => { opt.small = k; restyle(); }); t.style.fontFamily = `"${SMALLS[k][0]}"`; sf.append(l); }
   const range = (d, key, text, a, b, step, unit) => { const l = mk('label', 'rng'), i = mk('input'), o = mk('output', '', opt[key] + unit); i.type = 'range'; i.min = a; i.max = b; i.step = step; i.value = opt[key]; i.oninput = () => { opt[key] = +i.value; o.textContent = i.value + unit; restyle(); }; l.append(mk('span', '', text), o, i); d.append(l); };
   const sz = fs('Size', 'stack1'); range(sz, 'size', 'Text size', 70, 130, 5, '%');
-  const cs = fs('Colours'); for (const [k, t] of [['text', 'Text'], ['road', 'Road line'], ['sand', 'Off-road line']]) { const l = mk('label', 'col'), i = mk('input'); i.type = 'color'; i.value = opt[k]; i.oninput = () => { opt[k] = i.value; restyle(k !== 'text'); }; l.append(i, t); cs.append(l); }
+  const cs = fs('Colours'); for (const [k, t] of [['text', 'Text'], ['sand', 'Route line'], ['road', 'Labels and icons']]) { const l = mk('label', 'col'), i = mk('input'); i.type = 'color'; i.value = opt[k]; i.oninput = () => { opt[k] = i.value; restyle(k !== 'text'); }; l.append(i, t); cs.append(l); }
   const ln = fs('Line and map', 'stack1'); range(ln, 'width', 'Line thickness', 1, 8, .5, ''); range(ln, 'glow', 'Line glow', 0, 100, 5, '%'); range(ln, 'dark', 'Map darkness', 0, 90, 5, '%');
   const sh = fs('Show on the map and in videos'); for (const k in SHOWS) sh.append(pill('checkbox', 'show-' + k, SHOWS[k], shows(k), on => { opt.hide = opt.hide.filter(x => x !== k); if (!on) opt.hide.push(k); restyle(); })[0]);
 }
@@ -455,7 +443,6 @@ function overlay(g, W, H, q, fade, live) { // fade 0 = driving, 1 = the whole ro
   layer(g, 'shade', [W, H, layout, v].join(), 0, 0, W, H, a => { const s = a.createRadialGradient(W / 2, H / 2, Math.min(W, H) * .35, W / 2, H / 2, Math.hypot(W, H) * .56); s.addColorStop(0, '#0000'); s.addColorStop(1, '#0a0803a0'); a.fillStyle = s; a.fillRect(0, 0, W, H);
     shade(a, 0, top + 230 * v, '#0c0a05b8', '#0c0a0500'); if (layout !== 'a') shade(a, H, base - 420 * u, '#0c0a05e0', '#0c0a0500'); });
   if (fade && !live) { g.globalAlpha = .3 * fade; g.fillStyle = '#0c0a05'; g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
-  let share = 0; for (let i = -3; i <= 3; i++) if (r.P[locate(r.P, clamp(h.km + i * r.km / DUR() * .12, 0, r.km))].o) share++; share /= 7;
   const drive = 1 - fade, cells = fade > .5 ? totals() : figures(h), n = cells.length, k = q < 1 ? card(h) : null, ka = k ? smooth(0, .1, k.life) * (1 - smooth(.86, 1, k.life)) : 0, sub = k ? k.sub.length > 34 ? k.sub.slice(0, 33) + '…' : k.sub : '', ca = fade > 0 && fade < 1 ? Math.abs(fade - .5) * 2 : 1;
   const profile = (x, y, w, z, { line, dash } = {}) => { // height, filled as far as the pin
     let ty = y + z / 2;
@@ -472,16 +459,14 @@ function overlay(g, W, H, q, fade, live) { // fade 0 = driving, 1 = the whole ro
 
   if (layout === 'a') { // ---- Expedition: small technical text, thin panel, corner marks
     if (drive > 0) { g.globalAlpha = drive; const room = t.land ? inner - Math.min(inner * .42, bigW(t.land, 72 * v)) - 40 * v : inner; big(opt.title, m, top + 72 * v, 72 * v, room, C); if (t.when) small(t.when, m, top + 110 * v, 26 * v, dim, { gap: .06 });
-      if (t.land) { small('Location', W - m, top, 25 * v, ROAD, { side: 1, gap: .2 }); big(t.land, W - m, top + 72 * v, 72 * v, inner * .42, C, 1); }
-      if (share > 0) { g.globalAlpha = share * drive; const f = 23 * v, w = wide('OFF-ROAD', f, .16, T2, 600) + 62 * v, x = W - m - w, y = top + 94 * v, z = 44 * v; g.fillStyle = '#12100bd0'; g.fillRect(x, y, w, z); g.fillStyle = ROAD; g.fillRect(x, y, 5 * u, z); g.beginPath(); g.arc(x + 28 * v, y + z / 2, 6 * v, 0, 7); g.fill(); small('Off-road', x + 48 * v, y + 30.5 * v, f, C, { f: T2, wt: 600, gap: .16, w: 1e9 }); } }
+      if (t.land) { small('Location', W - m, top, 25 * v, ROAD, { side: 1, gap: .2 }); big(t.land, W - m, top + 72 * v, 72 * v, inner * .42, C, 1); } }
     if (fade > 0) { g.globalAlpha = fade; big(opt.title, m, top + 72 * v, 72 * v, inner, C); }
     if (ka) { g.globalAlpha = ka; const y = top + 160 * v, z = 102 * v, w = Math.min(inner - 150 * v, Math.max(bigW(k.name, 56 * v), sub ? wide(sub.toUpperCase(), 21 * v, .12, T2, 600) : 0)), all = z + w + 42 * v; g.fillStyle = '#14110bdc'; g.fillRect(m, y, all, z); g.globalAlpha = ka * .16; g.fillStyle = ROAD; g.fillRect(m, y, z, z); g.globalAlpha = ka; icon(g, k.kind, m + z / 2, y + z / 2, 23 * v, ROAD); ticks(m, y, all, z, ROAD + 'a0'); big(k.name, m + z + 20 * v, y + (sub ? 57 : 71) * v, 56 * v, w + 1, C); if (sub) small(sub, m + z + 20 * v, y + 85 * v, 21 * v, ROAD, { f: T2, wt: 600, gap: .12, w: w + 1 }); }
     const pad = 22 * u, gh = 54 * u, ph = pad + gh + (n ? 88 * v + pad * .5 : pad), y = base - ph, gx = m + pad, gw = inner - 2 * pad; g.globalAlpha = 1; g.fillStyle = '#12100bc8'; g.fillRect(m, y, inner, ph); ticks(m, y, inner, ph, ROAD + 'a0'); profile(gx, y + pad, gw, gh, { dash: true }); g.globalAlpha = ca;
     cells.forEach(([val, label, blue], i) => { const end = n > 1 && i === n - 1, x = end ? gx + gw : gx + gw * i / Math.max(n - (n > 2 ? .45 : 0), 1), w = gw / n - 10 * u, side = end ? 1 : 0; small(label, x, y + pad + gh + 30 * v, 20 * v, blue ? SAND : ROAD, { side, gap: .13, w }); big(val, x, y + pad + gh + 79 * v, 54 * v, w, C, side); });
   } else if (layout === 'b') { // ---- Clean: no boxes, distance leads
     soft(true);
-    if (drive > 0) { g.globalAlpha = drive; big(opt.title, m, top + 44 * v, 92 * v, inner * .7, C); small([t.land, t.when].filter(Boolean).join('  ·  '), m, top + 88 * v, 27 * v, C, { gap: .08, w: inner });
-      if (share > 0) { g.globalAlpha = share * drive; const w = wide('OFF-ROAD', 25 * v, .14, T2, 600); g.fillStyle = SAND; g.beginPath(); g.arc(W - m - w - 20 * v, top + 10 * v, 7 * v, 0, 7); g.fill(); small('Off-road', W - m, top + 19 * v, 25 * v, SAND, { side: 1, f: T2, wt: 600, w: 1e9 }); } }
+    if (drive > 0) { g.globalAlpha = drive; big(opt.title, m, top + 44 * v, 92 * v, inner * .7, C); small([t.land, t.when].filter(Boolean).join('  ·  '), m, top + 88 * v, 27 * v, C, { gap: .08, w: inner }); }
     if (fade > 0) { g.globalAlpha = fade; big(opt.title, m, top + 44 * v, 92 * v, inner, C); }
     if (ka) { g.globalAlpha = ka; const y = top + 176 * v; g.strokeStyle = ROAD; g.lineWidth = 3 * u; g.beginPath(); g.arc(m + 38 * v, y, 36 * v, 0, 7); g.stroke(); icon(g, k.kind, m + 38 * v, y, 18 * v, ROAD); big(k.name, m + 94 * v, y + (sub ? 8 : 21) * v, 60 * v, inner - 100 * v, C); if (sub) small(sub, m + 94 * v, y + 38 * v, 23 * v, ROAD, { f: T2, wt: 600, w: inner - 100 * v }); }
     g.globalAlpha = 1; const gh = 70 * u; soft(false); profile(m, base - gh, inner, gh, { line: true }); soft(true); g.globalAlpha = ca;
@@ -489,8 +474,7 @@ function overlay(g, W, H, q, fade, live) { // fade 0 = driving, 1 = the whole ro
     if (n) { big(cells[0][0], m, y, 118 * v, inner * .46, C); small(cells[0][1], m, y - 98 * v, 21 * v, dim, { gap: .1 }); } soft(false);
   } else { // ---- Bold: centred, large day, height across the full width
     const X = W / 2; soft(true);
-    if (drive > 0) { g.globalAlpha = drive; big(opt.title, X, top + 136 * v, 150 * v, inner, C, 2); small([t.land, t.when].filter(Boolean).join('  ·  '), X, top + 188 * v, 27 * v, C, { side: 2, gap: .08, w: inner });
-      if (share > 0) { g.globalAlpha = share * drive; const w = wide('OFF-ROAD', 24 * v, .14, T2, 600) + 44 * v; soft(false); g.fillStyle = SAND; g.beginPath(); g.roundRect(X - w / 2, top + 210 * v, w, 42 * v, 21 * v); g.fill(); small('Off-road', X, top + 239.5 * v, 24 * v, '#0b1418', { side: 2, f: T2, wt: 600, w: 1e9 }); soft(true); } }
+    if (drive > 0) { g.globalAlpha = drive; big(opt.title, X, top + 136 * v, 150 * v, inner, C, 2); small([t.land, t.when].filter(Boolean).join('  ·  '), X, top + 188 * v, 27 * v, C, { side: 2, gap: .08, w: inner }); }
     if (fade > 0) { g.globalAlpha = fade; big(opt.title, X, top + 136 * v, 150 * v, inner, C, 2); }
     if (ka) { g.globalAlpha = ka; soft(false); const z = 96 * v, w = Math.min(inner - 130 * v, Math.max(bigW(k.name, 58 * v), sub ? wide(sub.toUpperCase(), 21 * v, .1, T2, 600) : 0)), all = z + w + 34 * v, x = X - all / 2, y = top + 276 * v; g.fillStyle = ROAD; g.beginPath(); g.roundRect(x, y, all, z, 10 * u); g.fill(); icon(g, k.kind, x + z / 2, y + z / 2, 24 * v, '#1a1408'); big(k.name, x + z + 4 * v, y + (sub ? 56 : 68) * v, 58 * v, w + 1, '#1a1408'); if (sub) small(sub, x + z + 4 * v, y + 82 * v, 21 * v, '#1a1408', { f: T2, wt: 600, gap: .1, w: w + 1 }); soft(true); }
     g.globalAlpha = 1; const gh = 104 * u; soft(false); profile(0, base - gh, W, gh, { line: true }); soft(true); g.globalAlpha = ca; const cw = inner / (n || 1), y = base - gh - 34 * u;
