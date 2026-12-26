@@ -40,9 +40,15 @@ const mk = (tag, cls, text) => { const e = document.createElement(tag); if (cls)
 const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), smooth = (a, b, x) => { x = clamp((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
 
 // ---------- storage: the phone only ----------
-let dbp; const mem = new Map();
-const db = () => dbp ||= new Promise((ok, no) => { const r = indexedDB.open('odyssey', 2); r.onupgradeneeded = () => { for (const n of ['drives', 'photos']) if (!r.result.objectStoreNames.contains(n)) r.result.createObjectStore(n, { keyPath: 'id' }); }; r.onsuccess = () => { r.result.onversionchange = () => r.result.close(); ok(r.result); }; r.onerror = () => no(r.error); });
-async function store(mode, fn, name = 'drives') { const d = await db(); return new Promise((ok, no) => { const t = d.transaction(name, mode), r = fn(t.objectStore(name)); t.oncomplete = () => ok(r.result); t.onerror = t.onabort = () => no(t.error); }); }
+const mem = new Map(), bases = {};
+// Drives and photos are in two databases. Neither ever changes version, so an older tab cannot block this one.
+function base(name) {
+  return bases[name] ||= new Promise((ok, no) => { const r = indexedDB.open(name === 'photos' ? 'odyssey-photos' : 'odyssey'), t = setTimeout(() => no(Error('busy')), 5000);
+    r.onupgradeneeded = () => r.result.createObjectStore(name, { keyPath: 'id' }); r.onsuccess = () => { clearTimeout(t); const d = r.result; d.onversionchange = () => { d.close(); delete bases[name]; }; ok(d); }; r.onerror = () => { clearTimeout(t); no(r.error); }; }).catch(e => { delete bases[name]; throw e; });
+}
+async function store(mode, fn, name = 'drives') { const d = await base(name); return new Promise((ok, no) => { const t = d.transaction(name, mode), r = fn(t.objectStore(name)); t.oncomplete = () => ok(r.result); t.onerror = t.onabort = () => no(t.error); }); }
+// The version of 25 December kept photos beside the drives. Move them once.
+async function movePhotos() { try { const d = await base('drives'); if (!d.objectStoreNames.contains('photos')) return; const old = await new Promise((ok, no) => { const r = d.transaction('photos').objectStore('photos').getAll(); r.onsuccess = () => ok(r.result); r.onerror = no; }); if (!old.length) return; for (const x of old) await store('readwrite', s => s.put(x), 'photos'); const t = d.transaction('photos', 'readwrite'); t.objectStore('photos').clear(); } catch {} }
 const save = d => store('readwrite', s => s.put(d)).catch(() => note('This browser cannot save drives. Add the files again next time.'));
 
 // ---------- photos ----------
@@ -50,7 +56,7 @@ const photos = new Map(); // id: canvas
 const toCanvas = blob => new Promise((ok, no) => { const u = URL.createObjectURL(blob), i = new Image(); i.onload = () => { const f = Math.min(1, 1500 / Math.max(i.naturalWidth, i.naturalHeight)), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(i.naturalWidth * f)); c.height = Math.max(1, Math.round(i.naturalHeight * f)); const g = c.getContext('2d'); g.imageSmoothingQuality = 'high'; g.drawImage(i, 0, 0, c.width, c.height); URL.revokeObjectURL(u); ok(c); }; i.onerror = () => { URL.revokeObjectURL(u); no(Error('This file is not a photo that the phone can open.')); }; i.src = u; });
 async function savePhoto(id, c) { photos.set(id, c); try { const b = await new Promise(ok => c.toBlob(ok, 'image/jpeg', .9)), data = await b.arrayBuffer(); await store('readwrite', s => s.put({ id, data }), 'photos'); } catch { note('The phone could not save this photo. Add it again next time.'); } }
 function dropPhoto(id) { if (!id) return; photos.delete(id); store('readwrite', s => s.delete(id), 'photos').catch(() => {}); }
-async function loadPhotos() { try { for (const x of await store('readonly', s => s.getAll(), 'photos')) if (own.some(o => o.photo === x.id)) try { photos.set(x.id, await toCanvas(new Blob([x.data], { type: 'image/jpeg' }))); } catch {} } catch {} }
+async function loadPhotos() { await movePhotos(); try { for (const x of await store('readonly', s => s.getAll(), 'photos')) if (own.some(o => o.photo === x.id)) try { photos.set(x.id, await toCanvas(new Blob([x.data], { type: 'image/jpeg' }))); } catch {} } catch {} }
 
 // ---------- sample ----------
 const SAMPLE = (() => {
@@ -558,7 +564,7 @@ $('xclose').onclick = () => { if (job) { job.stop = true; if (job.url) URL.revok
 // ---------- start ----------
 options(); stylePanel(); makeRoute(); rebuild(); applyStyle(false);
 (async () => {
-  await loadPhotos(); try { drives = await store('readonly', s => s.getAll()); } catch {} if (drives.length || photos.size) rebuild();
+const saved = (async () => { let ok = true; try { const old = await store('readonly', s => s.getAll()); drives = [...old, ...drives.filter(d => !old.some(o => o.id === d.id))]; } catch { ok = false; } await loadPhotos(); if (drives.length || photos.size) rebuild(); if (!ok) say(['Your saved drives did not open. Close the other tabs with this app, then reload this page.'], true); })();
   navigator.storage?.persist?.().catch(() => {});
   try { map = newMap('map', { pixelRatio: Math.min(2, devicePixelRatio || 1) }); } catch { return note('This browser cannot draw the map.'); }
   let warned = false; map.on('error', () => { if (!warned) { warned = true; note('Some map images did not load. Check your connection.'); } });
