@@ -66,6 +66,11 @@ const SAMPLE = (() => {
   return { ...build('Sample loop: Dubai, Hail, AlUla', [seg]), id: 'sample', on: true, sample: true,
     wpts: [['Dubai', 55.25, 25.02], ['Riyadh', 46.68, 24.71], ['Hail', 41.69, 27.52], ['AlUla', 37.92, 26.61], ['Khaybar', 39.29, 25.7]].map(([name, lon, lat]) => ({ name, lon, lat })) };
 })();
+// The ending: the pin arrives, the last call-out shows in full, and only then the map rises to show the whole route.
+const RISE = () => opt.cam === 'whole' || opt.cam === 'follow' ? 0 : 3.5, RUN = () => DUR() - RISE(); // seconds for the rise, and for the drive
+const lifeOf = c => c.photo ? 5.4 : 3.2;
+const waitEnd = () => { const c = shows('places') && route.cards.at(-1); return c ? Math.max(0, lifeOf(c) - (1 - pickAt(route.clock, c.km / route.km)) * RUN()) : 0; };
+let coda = Infinity; // seconds since the pin arrived; Infinity = the ending is over
 let drives = [], route = null, p = 0, playing = false, last = 0, cams = null;
 const shown = () => drives.length ? drives : [SAMPLE];
 const order = a => a.slice().sort((x, y) => (x.start ?? Infinity) - (y.start ?? Infinity) || (x.added || 0) - (y.added || 0));
@@ -127,7 +132,7 @@ function makeRoute() {
   for (const o of own) { const s = starts[o.drive]; let k = s ? s[0] + clamp(o.at, 0, s[1]) : null; if (k == null) { const q = passes(o, { P, km })[0]; if (q && q.far <= 40) k = q.km; } if (k != null) every.push({ km: k, name: o.name, sub: o.sub || '', kind: o.kind, lon: o.lon, lat: o.lat, key: 'own:' + o.id, own: o, photo: photos.get(o.photo) }); }
   every.sort((a, b) => a.km - b.km); cards.push(...every.filter(c => !hidden.has(c.key)));
   route = { id: ++routes, every, starts, bySpeed, first, cards, loose, P, km, timed, hasEle, vmax, feats, on, lines: lines.filter(l => l.length > 1),
-    box: [[Math.min(...lo), Math.min(...la)], [Math.max(...lo), Math.max(...la)]] }; timing(DUR());
+    box: [[Math.min(...lo), Math.min(...la)], [Math.max(...lo), Math.max(...la)]] }; timing(RUN());
 }
 function timing(dur) { // flow: relative speed along the route. clock: share of the time used at each point.
   const r = route, soft = clamp(N * 2.5 / dur, N / 60, N / 12), slow = blur(Array.from({ length: N + 1 }, () => 1), soft);
@@ -229,19 +234,19 @@ function plan(map, dur, pad) {
   return { L, k, dur, W, H, over: { lon: c.center.lng, lat: c.center.lat, zoom: c.zoom }, zoom, lon, la, br, pitch: 54 };
 }
 const PINY = .62, PINX = .74; // where the pin goes while a photo shows: lower on a tall frame, to the right on a wide one
-function camera(c, q, mode) {
-  const v = view0(c, q, mode); if (v.pitch || v.bearing || q >= 1) return v; const h = at(route.P, route.km * q), k = card(h); if (!k?.photo) return v;
+function camera(c, q, mode, z = coda) { // z = seconds since the pin arrived
+  const v = view0(c, q, mode, z); if (v.pitch || v.bearing) return v; const h = at(route.P, route.km * q), k = card(h, z); if (!k?.photo) return v;
   const a = smooth(0, .16, k.life) * (1 - smooth(.84, 1, k.life)), px = 512 * 2 ** v.zoom / 360, cos = Math.cos(v.center[1] * Math.PI / 180);
   if (c.H > c.W) { const y = c.H / 2 - (h.lat - v.center[1]) / cos * px; v.center[1] += Math.max(0, c.H * PINY - y) * a / px * cos; } else { const x = c.W / 2 + (h.lon - v.center[0]) * px; v.center[0] -= Math.max(0, c.W * PINX - x) * a / px; }
   return v;
 }
-function view0(c, q, mode) {
-  const m = a => pickAt(a, q), t = pickAt(route.clock, q) * c.dur, left = c.dur - t, out = 1 - smooth(0, 3.5, left), mix = (a, b, x) => a + (b - a) * x;
-  // The flat map starts beside the pin, and rises to show the whole route in the last 3.5 seconds.
+function view0(c, q, mode, z) {
+  const m = a => pickAt(a, q), t = pickAt(route.clock, q) * c.dur, out = q < 1 ? 0 : smooth(0, RISE() || 1, z - waitEnd()), mix = (a, b, x) => a + (b - a) * x;
+  // The flat map starts beside the pin, and rises to show the whole route after the last call-out.
   const w = mode === 'whole' ? 0 : mode === 'follow' ? 1 : mode === 'flight' ? smooth(0, 5, t) * (1 - out) : 1 - out, k = 1 - (1 - w) ** 2, tilt = mode === 'flight' || mode === 'follow'; let b = m(c.br); b = ((b + 180) % 360 + 360) % 360 - 180;
   return { center: [mix(c.over.lon, m(c.lon), k), mix(c.over.lat, m(c.la), k)], zoom: mix(c.over.zoom, m(c.zoom), w), pitch: tilt ? c.pitch * w : 0, bearing: tilt ? b * w : 0 };
 }
-function draw(map, q, cam) {
+function draw(map, q, cam, z = coda) {
   const r = route; if (!r) return; const h = at(r.P, r.km * q), F = r.feats;
   let n = 0, lo = 0, hi = F.length; while (lo < hi) { const m = (lo + hi) >> 1; if (F[m].e <= h.i) lo = m + 1; else hi = m; } n = lo;
   if (q >= 1) n = F.length;
@@ -250,7 +255,7 @@ function draw(map, q, cam) {
   // The live part starts one stretch early, so no gap can show between the two sources.
   if (n > 0) { const g = F[n - 1]; out.push(line(r.P.slice(g.s, g.e + 1).map(x => [x.lon, x.lat]), { c: g.c })); }
   if (f && h.i >= f.s) { const c = r.P.slice(f.s, h.i + 1).map(x => [x.lon, x.lat]); c.push([h.lon, h.lat]); out.push(line(c, { c: f.c })); }
-  const k = q < 1 ? card(h) : null, a = k ? k.life : 0, wave = k ? (a * 2.6) % 1 : 0; out.push(point(h, { r: 8 + 14 * wave, ro: k ? .9 * (1 - wave) : 0 })); map.getSource('live').setData(fc(out));
+  const k = card(h, z), a = k ? k.life : 0, wave = k ? (a * 2.6) % 1 : 0; out.push(point(h, { r: 8 + 14 * wave, ro: k ? .9 * (1 - wave) : 0 })); map.getSource('live').setData(fc(out));
   let c = 0; while (c < r.cards.length && r.cards[c].km <= h.km + 1e-6) c++; if (c !== map._w) { map._w = c; map.getSource('wpts').setData(fc(r.cards.slice(0, c).map((x, i) => point(x, { img: map._pins[i], n: i })))); }
   if (cam) map.jumpTo(cam); return h;
 }
@@ -266,7 +271,7 @@ function heads(h) { // day, date line, drive name
   let k = 0, d = route.on[0]; for (const x of route.on) { d = x; if (h.km <= (k += x.km)) break; }
   return { when: opt.under.trim(), drive: d.name, land: (route.P[h.i + 1] || route.P[h.i]).c || '' };
 }
-const card = h => { if (!shows('places')) return null; const c = route.cards.findLast(c => c.km <= h.km); if (!c) return null; const life = (pickAt(route.clock, h.km / route.km) - pickAt(route.clock, c.km / route.km)) * DUR() / (c.photo ? 5.4 : 3.2); return life < 1 ? { ...c, life } : null; };
+const card = (h, z = coda) => { if (!shows('places')) return null; const c = route.cards.findLast(c => c.km <= h.km); if (!c) return null; const life = (pickAt(route.clock, h.km / route.km) - pickAt(route.clock, c.km / route.km)) * RUN() / lifeOf(c) + (h.km >= route.km - 1e-6 ? z / lifeOf(c) : 0); return life < 1 ? { ...c, life } : null; };
 function show(moveCam) {
   $('play').innerHTML = playing ? '<svg width="22" height="22" viewBox="0 0 22 22"><path d="M3 2h5v18H3zM14 2h5v18h-5z"/></svg>' : '<svg width="24" height="24" viewBox="0 0 24 24"><path d="M6 3l15 9-15 9z"/></svg>';
   $('play').setAttribute('aria-label', playing ? 'Pause' : 'Play'); chart();
@@ -278,7 +283,7 @@ function show(moveCam) {
 function hud() {
   const c = $('hudc'), W = c.clientWidth, H = c.clientHeight, D = Math.min(2.5, devicePixelRatio || 1), g = c.getContext('2d'); if (!W) return;
   if (c.width !== Math.round(W * D) || c.height !== Math.round(H * D)) { c.width = Math.round(W * D); c.height = Math.round(H * D); }
-  g.setTransform(D, 0, 0, D, 0, 0); g.clearRect(0, 0, W, H); if (route) overlay(g, W, H, p, p >= 1 ? 1 : 0, true);
+  g.setTransform(D, 0, 0, D, 0, 0); g.clearRect(0, 0, W, H); if (route) overlay(g, W, H, p, p >= 1 && coda === Infinity ? 1 : 0, true);
 }
 function chart() {
   const c = $('chart'), W = c.clientWidth, H = c.clientHeight, D = Math.min(3, devicePixelRatio || 1), g = c.getContext('2d'); if (!W) return;
@@ -298,11 +303,11 @@ function keyRow() {
     if (r.on.some(d => d.sample || d.straight)) add('Straight lines between points. Not for navigation.'); else if (r.hasEle) add('Bars show ground height'); } else add('Tick a drive to show it');
 }
 function rebuild() {
-  makeRoute(); playing = false; p = 0; cams = null; const r = route;
+  makeRoute(); playing = false; p = 0; coda = Infinity; cams = null; const r = route;
   keyRow();
   stats(); list(); placeList(); if (mapOK) { fill(map); frame(); } p = r ? 1 : 0; show(false);
 }
-function frame() { if (!route) return; cams = plan(map, DUR(), PAD()); map.jumpTo({ center: [cams.over.lon, cams.over.lat], zoom: cams.over.zoom, pitch: 0, bearing: 0 }); }
+function frame() { if (!route) return; cams = plan(map, RUN(), PAD()); map.jumpTo({ center: [cams.over.lon, cams.over.lat], zoom: cams.over.zoom, pitch: 0, bearing: 0 }); }
 function stats() {
   const o = $('stats'); o.replaceChildren(); if (!route) return; const d = route.on, sum = k => d.reduce((s, x) => s + (x[k] || 0), 0), a = [['Distance', fKm(route.km), 'km', d.length > 1 ? `${d.length} drives` : '']];
   if (d.some(x => x.timed)) { const t = d.filter(x => x.timed), mv = sum('moving'), km = t.reduce((s, x) => s + x.km, 0), H = d.flatMap(x => x.halts), long = H.reduce((m, h) => Math.max(m, h.end - h.start), 0);
@@ -340,7 +345,7 @@ async function addFiles(files) {
 }
 function setZoom(z) {
   opt.zoom = clamp(Math.round(z * 2) / 2, -4, 4); keep(); $('zoom').value = opt.zoom; $('zoomval').textContent = opt.zoom > 0 ? `+${opt.zoom}` : opt.zoom || 'Standard'; if (!mapOK || !route) return;
-  if (opt.cam === 'whole') { opt.cam = 'above'; keep(); document.querySelectorAll('[name=cam]')[0].checked = true; } if (p <= 0 || p >= 1) p = .45; cams = plan(map, DUR(), PAD()); show(true); if (playing) loadAhead(cams, p);
+  if (opt.cam === 'whole') { opt.cam = 'above'; keep(); document.querySelectorAll('[name=cam]')[0].checked = true; } if (p <= 0 || p >= 1) p = .45; cams = plan(map, RUN(), PAD()); show(true); if (playing) loadAhead(cams, p);
 }
 function zoomBox() {
   const f = mk('div', 'seg'), l = mk('label', 'rng'), i = mk('input'), o = mk('output', '', opt.zoom > 0 ? `+${opt.zoom}` : opt.zoom || 'Standard'); o.id = 'zoomval'; i.id = 'zoom'; i.type = 'range'; i.min = -4; i.max = 4; i.step = .5; i.value = opt.zoom; i.oninput = () => setZoom(+i.value);
@@ -348,7 +353,7 @@ function zoomBox() {
 }
 $('zoomOut').onclick = () => setZoom(opt.zoom - .5); $('zoomIn').onclick = () => setZoom(opt.zoom + .5);
 function options() {
-  const seg = (key, legend, items) => { const f = mk('fieldset', 'seg'), d = mk('div'); f.append(mk('legend', '', legend), d); for (const [v, t] of items) { const l = mk('label'), i = mk('input'); i.type = 'radio'; i.name = key; i.checked = String(opt[key]) === String(v); i.onchange = () => { opt[key] = v; keep(); if (key === 'look') { const L = LOOKS[v]; Object.assign(opt, { glow: L.glow, dark: L.dark, width: L.width }); keep(); stylePanel(); } if (key === 'line') return rebuild(); if (mapOK) { if (key === 'look') setLook(map); if (route && (key === 'dur' || key === 'cam' || key === 'steady')) { cams = plan(map, DUR(), PAD()); if (p > 0 && p < 1) show(true); } } }; l.append(i, mk('span', '', t)); d.append(l); } return f; };
+  const seg = (key, legend, items) => { const f = mk('fieldset', 'seg'), d = mk('div'); f.append(mk('legend', '', legend), d); for (const [v, t] of items) { const l = mk('label'), i = mk('input'); i.type = 'radio'; i.name = key; i.checked = String(opt[key]) === String(v); i.onchange = () => { opt[key] = v; keep(); if (key === 'look') { const L = LOOKS[v]; Object.assign(opt, { glow: L.glow, dark: L.dark, width: L.width }); keep(); stylePanel(); } if (key === 'line') return rebuild(); if (mapOK) { if (key === 'look') setLook(map); if (route && (key === 'dur' || key === 'cam' || key === 'steady')) { cams = plan(map, RUN(), PAD()); if (p > 0 && p < 1) show(true); } } }; l.append(i, mk('span', '', t)); d.append(l); } return f; };
   $('opts').append(seg('cam', 'Camera', Object.entries(CAMS)), zoomBox(), seg('look', 'Look', Object.entries(LOOKS).map(([k, v]) => [k, v.label])), seg('line', 'Line colour', [['surface', 'One colour'], ['speed', 'Speed']]), seg('dur', 'Length', [['auto', 'Automatic'], [15, '15 s'], [30, '30 s'], [60, '60 s'], [90, '90 s'], [120, '120 s']]), seg('quality', 'Quality', [['full', 'Full, 1080p'], ['quick', 'Quick, 720p']]), seg('shape', 'Shape', Object.entries(SHAPES).map(([k, v]) => [k, v[0]])));
 }
 const smallFonts = () => { const [a, b] = SMALLS[opt.small] || SMALLS.tech; return [`500 30px "${a}"`, `600 30px "${b}"`, '400 20px Saira']; };
@@ -377,7 +382,7 @@ $('styleBtn').onclick = () => openStyle($('sheet').hidden); $('styleClose').oncl
 $('styleReset').onclick = () => { const L = LOOKS[opt.look]; Object.assign(opt, STYLE, { hide: [], glow: L.glow, dark: L.dark, width: L.width }); stylePanel(); restyle(true); };
 // ---------- places ----------
 function redo(at) { // rebuild the call-outs and stay at the same point
-  const keepKm = at ?? (route ? p * route.km : 0); makeRoute(); cams = null; placeList(); if (!route) return; if (mapOK) { fill(map); cams = plan(map, DUR(), PAD()); } p = clamp(keepKm / route.km, 0, 1); show(true);
+  const keepKm = at ?? (route ? p * route.km : 0); makeRoute(); cams = null; placeList(); if (!route) return; if (mapOK) { fill(map); cams = plan(map, RUN(), PAD()); } p = clamp(keepKm / route.km, 0, 1); coda = Infinity; show(true);
 }
 const kmText = c => { const h = at(route.P, c.km), d = heads({ ...h }); return [`km ${fKm(c.km)}`, h.t ? `${fDate(h.t).slice(0, -5)}, ${fTime(h.t)}` : ''].filter(Boolean).join(', '); };
 function goTo(c) { scrollTo(0, 0); playing = false; p = clamp((c.km + route.km / 900) / route.km, 0, .999); show(true); }
@@ -430,17 +435,20 @@ $('plform').onsubmit = e => {
 };
 const form2km = o => { const s = route.starts[o.drive]; return s ? s[0] + o.at + route.km / 900 : undefined; };
 $('pldel').onclick = () => { if ($('pldel').textContent === 'Delete') { $('pldel').textContent = 'Tap again to delete'; return; } dropPhoto(form.own.photo); own = own.filter(x => x.id !== form.own.id); keepPlaces(); closePlace(); redo(); };
-function tick(t) { if (!playing) return; const dt = Math.min(.1, (t - last) / 1000); last = t; p = qAt(Math.min(1, pickAt(route.clock, p) + dt / DUR())); if (p >= 1) playing = false; show(true); if (playing) requestAnimationFrame(tick); }
-$('play').onclick = () => { if (!route) return; if (form) closePlace(); if (!playing) { if (p >= 1) p = 0; playing = true; if (cams) loadAhead(cams, p); last = performance.now(); requestAnimationFrame(tick); } else playing = false; show(playing); };
-const seek = e => { const b = $('chart').getBoundingClientRect(); p = clamp((e.clientX - b.left) / b.width, 0, 1); show(true); };
+function tick(t) { if (!playing) return; const dt = Math.min(.1, (t - last) / 1000); last = t; 
+  if (p < 1) { p = qAt(Math.min(1, pickAt(route.clock, p) + dt / RUN())); coda = p < 1 ? Infinity : 0; } else coda += dt;
+  if (p >= 1 && coda >= waitEnd() + RISE()) { coda = Infinity; playing = false; }
+  show(true); if (playing) requestAnimationFrame(tick); }
+$('play').onclick = () => { if (!route) return; if (form) closePlace(); if (!playing) { if (p >= 1 && coda === Infinity) p = 0; playing = true; if (cams) loadAhead(cams, p); last = performance.now(); requestAnimationFrame(tick); } else playing = false; show(playing); };
+const seek = e => { const b = $('chart').getBoundingClientRect(); p = clamp((e.clientX - b.left) / b.width, 0, 1); coda = Infinity; show(true); };
 $('chart').onpointerdown = e => { if (!route) return; playing = false; $('chart').setPointerCapture(e.pointerId); seek(e); }; $('chart').onpointermove = e => { if ($('chart').hasPointerCapture(e.pointerId)) seek(e); };
-$('chart').onkeydown = e => { const s = { ArrowRight: .01, ArrowUp: .01, ArrowLeft: -.01, ArrowDown: -.01 }[e.key]; if (s) { e.preventDefault(); playing = false; p = clamp(p + s, 0, 1); show(true); } };
+$('chart').onkeydown = e => { const s = { ArrowRight: .01, ArrowUp: .01, ArrowLeft: -.01, ArrowDown: -.01 }[e.key]; if (s) { e.preventDefault(); playing = false; p = clamp(p + s, 0, 1); coda = Infinity; show(true); } };
 $('file').onchange = e => { const f = [...e.target.files]; e.target.value = ''; if (f.length) addFiles(f); };
 $('under').value = opt.under; $('under').oninput = e => { opt.under = e.target.value; keep(); hud(); }; $('under').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
 $('title').value = opt.title; $('title').oninput = e => { opt.title = e.target.value; keep(); hud(); }; $('title').onkeydown = e => { if (e.key === 'Enter') e.target.blur(); };
 $('threeD').onclick = () => { opt.d3 = !opt.d3; keep(); $('threeD').setAttribute('aria-pressed', opt.d3); if (mapOK) { setTerrain(map); show(false); } }; $('threeD').setAttribute('aria-pressed', opt.d3);
 addEventListener('dragover', e => e.preventDefault()); addEventListener('drop', e => { e.preventDefault(); if (e.dataTransfer.files.length) addFiles([...e.dataTransfer.files]); });
-const ro = new ResizeObserver(() => { if (mapOK && route) cams = plan(map, DUR(), PAD()); chart(); hud(); }); ro.observe($('chart')); document.fonts.ready.then(() => { forgetLayers(); show(false); }); ro.observe($('stage'));
+const ro = new ResizeObserver(() => { if (mapOK && route) cams = plan(map, RUN(), PAD()); chart(); hud(); }); ro.observe($('chart')); document.fonts.ready.then(() => { forgetLayers(); show(false); }); ro.observe($('stage'));
 
 // ---------- video ----------
 let job = null;
@@ -454,7 +462,7 @@ function layer(g, kind, key, x, y, w, h, paint) {
 }
 const forgetLayers = () => { widths.clear(); layers.clear(); };
 // One drawing for the live map and the video, so that both look the same.
-function overlay(g, W, H, q, fade, live) { // fade 0 = driving, 1 = the whole route
+function overlay(g, W, H, q, fade, live, z = coda) { // fade 0 = driving, 1 = the whole route
   const r = route, tall = H > W, u = live ? clamp(W / 930, .42, .62) : Math.min(W, H) / 1080, m = (live ? 34 : 60) * u, v = opt.size / 100 * u, [ff, FW, fk] = fontOf(), F = `"${ff}","Arial Narrow",sans-serif`, [t1, t2] = SMALLS[opt.small] || SMALLS.tech, T1 = `"${t1}",Saira,sans-serif`, T2 = `"${t2}",Saira,sans-serif`, C = opt.text, dim = '#d8d1c2a8', layout = LAYOUTS[opt.layout] ? opt.layout : 'a';
   const h = at(r.P, r.km * q), t = heads(h), top = live ? 50 * u : tall ? 250 * u : 84 * u, base = H - (live ? 40 * u : tall ? 400 * u : 80 * u), inner = W - 2 * m;
   // side: 0 = left, 1 = right, 2 = centre
@@ -468,7 +476,7 @@ function overlay(g, W, H, q, fade, live) { // fade 0 = driving, 1 = the whole ro
   layer(g, 'shade', [W, H, layout, v].join(), 0, 0, W, H, a => { const s = a.createRadialGradient(W / 2, H / 2, Math.min(W, H) * .35, W / 2, H / 2, Math.hypot(W, H) * .56); s.addColorStop(0, '#0000'); s.addColorStop(1, '#0a0803a0'); a.fillStyle = s; a.fillRect(0, 0, W, H);
     shade(a, 0, top + 230 * v, '#0c0a05b8', '#0c0a0500'); if (layout !== 'a') shade(a, H, base - 420 * u, '#0c0a05e0', '#0c0a0500'); });
   if (fade && !live) { g.globalAlpha = .3 * fade; g.fillStyle = '#0c0a05'; g.fillRect(0, 0, W, H); g.globalAlpha = 1; }
-  const drive = 1 - fade, cells = fade > .5 ? totals() : figures(h), n = cells.length, k = q < 1 ? card(h) : null, ka = k ? smooth(0, .1, k.life) * (1 - smooth(.86, 1, k.life)) : 0, sub = k ? k.sub.length > 34 ? k.sub.slice(0, 33) + '…' : k.sub : '', ca = fade > 0 && fade < 1 ? Math.abs(fade - .5) * 2 : 1;
+  const drive = 1 - fade, cells = fade > .5 ? totals() : figures(h), n = cells.length, k = card(h, z), ka = k ? smooth(0, .1, k.life) * (1 - smooth(.86, 1, k.life)) : 0, sub = k ? k.sub.length > 34 ? k.sub.slice(0, 33) + '…' : k.sub : '', ca = fade > 0 && fade < 1 ? Math.abs(fade - .5) * 2 : 1;
   const profile = (x, y, w, z, { line, dash } = {}) => { // height, filled as far as the pin
     let ty = y + z / 2;
     if (r.hasEle) { const Q = r.prof2 ||= Array.from({ length: 240 }, (_, i) => at(r.P, r.km * i / 239)), es = Q.map(x => x.e), lo = Math.min(...es), hi = Math.max(...es, lo + 20), Y = e => y + z * (1 - .1 - .9 * (e - lo) / (hi - lo)); ty = Y(h.e);
@@ -518,9 +526,9 @@ async function pick(W, H, fps) {
 const settled = (m, ms) => new Promise(ok => { let done = 0; const end = () => { if (!done) { done = 1; clearTimeout(t); m.off('idle', end); ok(); } }, t = setTimeout(end, ms); m.on('idle', end); m.triggerRepaint(); });
 // Waits only for the map's own data, not for the next screen refresh.
 const until = (m, ok, ms) => ok() ? null : new Promise(done => { const end = () => { m.off('data', look); m.off('error', look); clearTimeout(t); done(); }, look = () => queueMicrotask(() => { if (ok()) end(); }), t = setTimeout(end, ms); m.on('data', look); m.on('error', look); });
-function prepare(m, q) { const pins = m._w; draw(m, q, null); m._next = { q, pins }; }
-async function shoot(m, q, cam) { // one finished map picture
-  if (m._next?.q !== q) prepare(m, q); const { pins } = m._next; m._next = null; await until(m, () => m.isSourceLoaded('live'), 1500); m.jumpTo(cam);
+function prepare(m, q, z) { const pins = m._w; draw(m, q, null, z); m._next = { q, z, pins }; }
+async function shoot(m, q, z, cam) { // one finished map picture
+  if (m._next?.q !== q || m._next.z !== z) prepare(m, q, z); const { pins } = m._next; m._next = null; await until(m, () => m.isSourceLoaded('live'), 1500); m.jumpTo(cam);
   if (m._w !== pins) return settled(m, 3000); // a new badge appears: let the map place its label
   m.redraw(); if (!m.areTilesLoaded()) { await until(m, () => m.areTilesLoaded(), 5000); m.redraw(); }
 }
@@ -536,16 +544,17 @@ async function makeVideo() {
     await Promise.all([`${fontOf()[1]} 80px "${fontOf()[0]}"`, ...smallFonts()].map(f => document.fonts.load(f))).catch(() => {}); forgetLayers();
     box = mk('div'); box.id = 'xmap'; const S = quick ? 5 / 3 : 2.5; box.style.width = W / S + 'px'; box.style.height = H / S + 'px'; document.body.append(box);
     m2 = newMap(box, { interactive: false, preserveDrawingBuffer: true, pixelRatio: S, maxCanvasSize: [4096, 4096] }); await ready(m2); setLook(m2); setTerrain(m2); fill(m2);
-    const c = plan(m2, DUR(), H > W ? { top: 210, bottom: 270, left: 44, right: 44 } : { top: 90, bottom: 90, left: 40, right: 40 });
-    loadAhead(c, 0, 10); draw(m2, 0, camera(c, 0, opt.cam)); await settled(m2, 15000);
+    const c = plan(m2, RUN(), H > W ? { top: 210, bottom: 270, left: 44, right: 44 } : { top: 90, bottom: 90, left: 40, right: 40 });
+    loadAhead(c, 0, 10); draw(m2, 0, camera(c, 0, opt.cam, 0), 0); await settled(m2, 15000);
     let fail = null; const mux = new Mp4Muxer.Muxer({ target: new Mp4Muxer.ArrayBufferTarget(), video: { codec, width: W, height: H, frameRate: fps }, fastStart: 'in-memory' });
     enc = new VideoEncoder({ output: (a, b) => mux.addVideoChunk(a, b), error: e => fail = e }); enc.configure(conf);
-    const hold = fps, run = DUR() * fps, tail = fps * 3, total = hold + run + tail, t0 = performance.now(); let lastq = -1, lastf = -1;
+    const hold = fps, run = RUN() * fps, end = hold + run + (waitEnd() + RISE()) * fps, total = Math.round(end + fps * 3), t0 = performance.now(); let lastq = -1, lastz = -1, lastf = -1;
+    const when = i => { const j = clamp(i, hold, end) - hold; return j < run ? [qAt(j / run), 0] : [1, (j - run) / fps]; }; // place on the route, seconds since arrival
     for (let i = 0; i < total; i++) {
       await visible(); if (me.stop) return; if (fail) throw fail;
-      const q = qAt(clamp((i - hold) / run, 0, 1));
-      if (q !== lastq) { await shoot(m2, q, camera(c, q, opt.cam)); lastq = q; lastf = -1; }
-      const f = smooth(hold + run, hold + run + fps * .7, i); if (f !== lastf) { g.drawImage(m2.getCanvas(), 0, 0, W, H); const next = qAt(clamp((i + 1 - hold) / run, 0, 1)); if (next !== q) prepare(m2, next); overlay(g, W, H, q, f); lastf = f; }
+      const [q, z] = when(i);
+      if (q !== lastq || z !== lastz) { await shoot(m2, q, z, camera(c, q, opt.cam, z)); lastq = q; lastz = z; lastf = -1; }
+      const f = smooth(end, end + fps * .7, i); if (f !== lastf) { g.drawImage(m2.getCanvas(), 0, 0, W, H); const [q2, z2] = when(i + 1); if (q2 !== q || z2 !== z) prepare(m2, q2, z2); overlay(g, W, H, q, f, false, z); lastf = f; }
       const vf = new VideoFrame(cv, { timestamp: Math.round(i * 1e6 / fps), duration: Math.round(1e6 / fps) }); enc.encode(vf, { keyFrame: i % 60 === 0 }); vf.close();
       while (enc.encodeQueueSize > 8 && !fail) await new Promise(r => setTimeout(r, 4));
       if (i % 5 === 0) { $('xbar').value = i / total; const left = (performance.now() - t0) / (i + 1) * (total - i); say(i < 30 ? 'Making the video…' : `Making the video. About ${left > 9e4 ? Math.round(left / 6e4) + ' min' : Math.max(1, Math.round(left / 1000)) + ' s'} left.`); }
@@ -573,5 +582,5 @@ const saved = (async () => { let ok = true; try { const old = await store('reado
   await ready(map); await Promise.race([document.fonts.load('600 26px Saira'), new Promise(r => setTimeout(r, 2500))]).catch(() => {});
   mapOK = true; setLook(map); setTerrain(map); fill(map); frame(); show(false);
 })();
-window.odyssey = { view: t => { const q = qAt(t); return { q, dur: DUR(), pin: at(route.P, route.km * q), ...camera(cams, q, opt.cam) }; }, get route() { return route; }, get map() { return map; } };
+window.odyssey = { view: t => { const q = qAt(t); return { q, dur: RUN(), pin: at(route.P, route.km * q), ...camera(cams, q, opt.cam) }; }, get route() { return route; }, get map() { return map; } };
 }
