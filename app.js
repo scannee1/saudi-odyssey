@@ -21,11 +21,11 @@ const SHAPES = { reel: ['Reel 9:16', 1080, 1920], square: ['Square 1:1', 1080, 1
 const CAMS = { above: 'Flat map', whole: 'Whole route', flight: 'Tilted flight', follow: 'Low behind' };
 const tilted = () => opt.cam === 'flight' || opt.cam === 'follow';
 // Automatic length: about 40 km a second, with a pause at each place.
-const DUR = () => { if (opt.dur !== 'auto') return +opt.dur; return Math.round(clamp(8 + route.km / 40 + route.cards.reduce((a, c) => a + 1.6, 0), 20, 120)); };
+const DUR = () => { if (opt.dur !== 'auto') return +opt.dur; if (route.zones.length) return autoDur(); return Math.round(clamp(8 + route.km / 40 + route.cards.reduce((a, c) => a + 1.6, 0), 20, 120)); };
 const saved = read(); if (!(saved.v >= 3)) for (const k of ['cam', 'look', 'line', ...Object.keys(STYLE)]) delete saved[k]; // version 3 starts everyone on the new style
 if (saved.v < 4) for (const k of ['cam', 'dur', 'steady', 'zoom']) delete saved[k]; // version 4 starts everyone on the flat, slow camera
 if (!(saved.v >= 5)) for (const k of ['line', 'sand']) delete saved[k]; // version 5: one blue route
-const opt = Object.assign({ title: 'Saudi Odyssey', under: '', cam: 'above', look: 'dusk', shape: 'reel', dur: 'auto', d3: true, line: 'surface', quality: 'full', zoom: 0, steady: false }, STYLE, saved, { v: 5 }); if (!Array.isArray(opt.hide)) opt.hide = [];
+const opt = Object.assign({ title: 'Saudi Odyssey', under: '', cam: 'above', look: 'dusk', shape: 'reel', dur: 'auto', near: 15, far: 70, d3: true, line: 'surface', quality: 'full', zoom: 0, steady: false }, STYLE, saved, { v: 5 }); if (!Array.isArray(opt.hide)) opt.hide = [];
 if (!LOOKS[opt.look]) opt.look = 'dusk'; ROAD = opt.road; SAND = opt.sand;
 function read() { try { return JSON.parse(localStorage.odyssey || '{}'); } catch { return {}; } }
 function keep() { try { localStorage.odyssey = JSON.stringify(opt); } catch {} }
@@ -90,6 +90,18 @@ const KINDS = [['camp', /camp|night|sleep|bivouac|tent|overnight|glamp/i], ['fla
 const KIND_LABELS = { pin: 'Pin', city: 'City', volcano: 'Volcano', peak: 'Mountain', camp: 'Camp', site: 'Landmark', view: 'View', water: 'Water', food: 'Food', fuel: 'Fuel', flag: 'Flag' };
 const kindOf = w => (KINDS.find(([, x]) => x.test(w.sym || '')) || KINDS.find(([, x]) => x.test(w.name)) || ['pin'])[0];
 const dayOf = t => Math.floor((t + 108e5) / 864e5); // Saudi calendar day
+// Explore sections: a close view and a slow pin. The rest of the route is then Cruise: a wide view and a fast pin.
+let zones = []; try { zones = JSON.parse(localStorage.odysseyZones || '[]'); } catch {}
+const keepZones = () => { try { localStorage.odysseyZones = JSON.stringify(zones); } catch {} };
+const inZone = km => route.zones.some(z => km >= z.a && km <= z.b);
+function screens() { let n = 0, done = 0; for (const z of route.zones) { const a = Math.max(done, z.a); if (z.b > a) { n += z.b - a; done = z.b; } } return n / opt.near + (route.km - n) / opt.far; } // the route measured in screen widths
+const autoDur = () => Math.round(clamp(8 + screens() / .2 + route.cards.length * 1.6, 20, 120));
+function pace(dur) { // width of the view in km at each point; it changes over 2 seconds, outside the Explore section
+  const r = route, near = Math.log(opt.near), far = Math.log(opt.far), z = r.zones.map(z => [z.a, z.b].map(k => k / r.km)); let v = Array.from({ length: N + 1 }, (_, i) => inZone(r.km * i / N) ? opt.near : opt.far);
+  for (let n = 0; n < 8; n++) { const t = [0]; for (let i = 1; i <= N; i++) t[i] = t[i - 1] + (1 / v[i] + 1 / v[i - 1]) / 2; const k = dur / t[N], T = t.map(x => x * k), e = z.map(z => z.map(q => pickAt(T, q)));
+    v = T.map(t => { const c = Math.max(...e.map(([a, b]) => smooth(a - 2, a, t) * (1 - smooth(b, b + 2, t)))); return Math.exp(far + (near - far) * c); }); }
+  return v;
+}
 let own = [], hidden = new Set(); try { own = JSON.parse(localStorage.odysseyPlaces || '[]'); hidden = new Set(JSON.parse(localStorage.odysseyHidden || '[]')); } catch {}
 function keepPlaces() { try { localStorage.odysseyPlaces = JSON.stringify(own); localStorage.odysseyHidden = JSON.stringify([...hidden]); } catch { note('This browser cannot save places.'); } }
 function passes(o, r) { // each time the route comes near a place, nearest point first in route order
@@ -123,11 +135,12 @@ function makeRoute() {
   const every = cards.splice(0), starts = {}; { let k = 0; for (const d of on) { starts[d.id] = [k, d.km]; k += d.km; } }
   for (const o of own) { const s = starts[o.drive]; let k = s ? s[0] + clamp(o.at, 0, s[1]) : null; if (k == null) { const q = passes(o, { P, km })[0]; if (q && q.far <= 40) k = q.km; } if (k != null) every.push({ km: k, name: o.name, sub: o.sub || '', kind: o.kind, lon: o.lon, lat: o.lat, key: 'own:' + o.id, own: o }); }
   every.sort((a, b) => a.km - b.km); cards.push(...every.filter(c => !hidden.has(c.key)));
-  route = { id: ++routes, every, starts, bySpeed, first, cards, loose, P, km, timed, hasEle, vmax, feats, on, lines: lines.filter(l => l.length > 1),
+  const place = e => { const s = starts[e.drive]; return s ? s[0] + clamp(e.at, 0, s[1]) : null; }, cuts = zones.map(z => ({ a: place(z.a), b: place(z.b), own: z })).filter(z => z.a != null && z.b != null && z.b > z.a).sort((x, y) => x.a - y.a);
+  route = { zones: cuts, id: ++routes, every, starts, bySpeed, first, cards, loose, P, km, timed, hasEle, vmax, feats, on, lines: lines.filter(l => l.length > 1),
     box: [[Math.min(...lo), Math.min(...la)], [Math.max(...lo), Math.max(...la)]] }; timing(RUN());
 }
 function timing(dur) { // flow: relative speed along the route. clock: share of the time used at each point.
-  const r = route, soft = clamp(N * 2.5 / dur, N / 60, N / 12), slow = blur(Array.from({ length: N + 1 }, () => 1), soft);
+  const r = route, soft = clamp(N * 2.5 / dur, N / 60, N / 12), view = r.view = r.zones.length ? pace(dur) : null, slow = view ? view.map(v => 1 / v) : blur(Array.from({ length: N + 1 }, () => 1), soft);
   const sum = slow.reduce((a, b) => a + b), want = r.cards.reduce((a, c) => a + 1.5, 0), ease = Math.min(1, dur * .45 / (want || 1)), free = dur - want * ease; r.slow = slow; r.flow = slow.map(x => sum / (N + 1) / x * dur / free);
   const cost = slow.slice(); for (const c of r.cards) { const at = c.km / r.km * N, w = Array.from({ length: 13 }, (_, k) => Math.exp(-((k - 6) ** 2) / 10)), t = w.reduce((a, b) => a + b), k0 = clamp(Math.round(at) - 4, 0, N - 12); w.forEach((x, k) => cost[k0 + k] += x / t * 1.5 * ease / free * sum); }
   const c = [0]; for (let i = 1; i <= N; i++) c[i] = c[i - 1] + (cost[i] + cost[i - 1]) / 2; r.clock = c.map(x => x / c[N]);
@@ -162,10 +175,11 @@ const point = (o, props = {}) => ({ type: 'Feature', properties: props, geometry
 function newMap(container, extra = {}) {
   const src = () => ({ type: 'geojson', data: fc([]) }), round = { 'line-cap': 'round', 'line-join': 'round' };
   const map = new maplibregl.Map({ container, attributionControl: false, fadeDuration: 0, maxPitch: 75, center: [44, 26], zoom: 4, ...extra, style: { version: 8,
-    sources: { sat: { type: 'raster', tiles: [TILES], tileSize: 256, maxzoom: 17, attribution: CREDIT }, dem: { type: 'raster-dem', tiles: [DEM], tileSize: 256, maxzoom: 13, encoding: 'terrarium' }, all: src(), done: src(), live: src(), spots: src(), wpts: src() },
+    sources: { sat: { type: 'raster', tiles: [TILES], tileSize: 256, maxzoom: 17, attribution: CREDIT }, dem: { type: 'raster-dem', tiles: [DEM], tileSize: 256, maxzoom: 13, encoding: 'terrarium' }, all: src(), done: src(), live: src(), spots: src(), wpts: src(), zone: src() },
     layers: [{ id: 'bg', type: 'background', paint: { 'background-color': '#2a2a22' } }, { id: 'sat', type: 'raster', source: 'sat', paint: { 'raster-fade-duration': 0 } },
       { id: 'tint', type: 'background', paint: { 'background-color': '#3a2608', 'background-opacity': 0 } },
       { id: 'all', type: 'line', source: 'all', layout: round, paint: { 'line-color': '#fff', 'line-width': 2, 'line-opacity': .55 } },
+      { id: 'zone', type: 'line', source: 'zone', layout: round, paint: { 'line-color': '#ffd21f', 'line-width': 9, 'line-opacity': .8 } },
       { id: 'done0', type: 'line', source: 'done', layout: round, paint: { 'line-color': '#000', 'line-width': 8, 'line-opacity': ['case', ['boolean', ['feature-state', 'on'], false], .45, 0] } },
       { id: 'live0', type: 'line', source: 'live', filter: ['==', '$type', 'LineString'], layout: round, paint: { 'line-color': '#000', 'line-width': 8, 'line-opacity': .45 } },
       { id: 'done', type: 'line', source: 'done', layout: round, paint: { 'line-color': ['get', 'c'], 'line-width': 4.5, 'line-opacity': ['case', ['boolean', ['feature-state', 'on'], false], 1, 0] } },
@@ -188,18 +202,19 @@ function fill(map) {
   for (const id of map._pins || []) map.removeImage(id); map._pins = r.cards.map(c => { const id = 'w' + map._imgs++; map.addImage(id, pinImage(c), { pixelRatio: 3 }); return id; });
 }
 // Esri shows different photos at different zoom levels. This layer keeps one level for the whole drive.
-function lockTiles(map, L, k) { // k = 2 loads images at double detail for the flat map
-  if (map._L === L && map._k === k) return; map._L = L; map._k = k; if (map.getLayer('lock')) { map.removeLayer('lock'); map.removeSource('lock'); } if (L == null) return;
-  map.addSource('lock', { type: 'raster', tiles: [TILES], tileSize: 256 / k, minzoom: L, maxzoom: L }); map.addLayer({ id: 'lock', type: 'raster', source: 'lock', paint: { 'raster-fade-duration': 0, 'raster-opacity': ['interpolate', ['linear'], ['zoom'], L - k - .5, 0, L - k - .2, 1] } }, 'tint'); setLook(map);
+function lockTiles(map, levels, k) { // k = 2 loads images at double detail for the flat map. levels: [image level, zoom where it is fully visible]
+  const key = JSON.stringify([levels, k]); if (map._lk === key) return; map._lk = key; for (const id of map._locks || []) { map.removeLayer(id); map.removeSource(id); }
+  map._locks = levels.map(([L, full], i) => { const id = 'lock' + i; map.addSource(id, { type: 'raster', tiles: [TILES], tileSize: 256 / k, minzoom: L, maxzoom: L }); map.addLayer({ id, type: 'raster', source: id, paint: { 'raster-fade-duration': 0, 'raster-opacity': ['interpolate', ['linear'], ['zoom'], L - k - .5, 0, Math.max(L - k - .2, full), 1] } }, 'tint'); return id; }); if (levels.length) setLook(map);
 }
 let ahead = 0;
 function loadAhead(c, from, lanes = 5) { // ask for the next map images before the route reaches them
-  const id = ++ahead, L = c.L, seen = new Set(), list = []; if (L == null) return; const n = 2 ** L;
-  for (let i = Math.floor(from * N); i <= N && list.length < 600; i += 2) { const x = Math.floor((c.lon[i] + 180) / 360 * n), a = c.la[i] * Math.PI / 180, y = Math.floor((1 - Math.log(Math.tan(a) + 1 / Math.cos(a)) / Math.PI) / 2 * n); for (let u = -c.k; u <= c.k; u++) for (let v = -2 * c.k; v <= 2 * c.k; v++) { const k = `${y + v}/${x + u}`; if (!seen.has(k)) { seen.add(k); list.push(k); } } }
-  const next = async () => { while (list.length && id === ahead) { try { await (await fetch(TILES.replace('{z}', L).replace('{y}/{x}', list.shift()))).arrayBuffer(); } catch { return; } } }; for (let i = 0; i < lanes; i++) next();
+  const id = ++ahead, seen = new Set(), list = []; if (!c.levels.length) return; const [far, near = far] = c.levels.map(l => l[0]);
+  const want = (i, L) => { const n = 2 ** L, x = Math.floor((c.lon[i] + 180) / 360 * n), a = c.la[i] * Math.PI / 180, y = Math.floor((1 - Math.log(Math.tan(a) + 1 / Math.cos(a)) / Math.PI) / 2 * n); for (let u = -c.k; u <= c.k; u++) for (let v = -2 * c.k; v <= 2 * c.k; v++) { const k = `${L}/${y + v}/${x + u}`; if (!seen.has(k)) { seen.add(k); list.push(k); } } };
+  for (let i = Math.floor(from * N); i <= N && list.length < 600; i += 2) { const v = route.view?.[i]; if (!v || v > opt.near * 1.05) want(i, far); if (near !== far && v < opt.far * .8) want(i, near); }
+  const next = async () => { while (list.length && id === ahead) { try { await (await fetch(TILES.replace('{z}/{y}/{x}', list.shift()))).arrayBuffer(); } catch { return; } } }; for (let i = 0; i < lanes; i++) next();
 }
 function setLook(map) {
-  const L = LOOKS[opt.look], g = opt.glow > 0, w = +opt.width; for (const id of map.getLayer('lock') ? ['sat', 'lock'] : ['sat']) { for (const k in L.paint) map.setPaintProperty(id, k, L.paint[k]); map.setPaintProperty(id, 'raster-brightness-max', 1 - .8 * opt.dark / 100); }
+  const L = LOOKS[opt.look], g = opt.glow > 0, w = +opt.width; for (const id of ['sat', ...map._locks || []]) { for (const k in L.paint) map.setPaintProperty(id, k, L.paint[k]); map.setPaintProperty(id, 'raster-brightness-max', 1 - .8 * opt.dark / 100); }
   map.setPaintProperty('tint', 'background-opacity', L.tint || 0); map.setPaintProperty('all', 'line-opacity', L.tint ? .16 : .5);
   const o = g ? opt.glow / 100 : .45; map.setPaintProperty('live0', 'line-opacity', o); map.setPaintProperty('done0', 'line-opacity', ['case', ['boolean', ['feature-state', 'on'], false], o, 0]);
   for (const id of ['done0', 'live0']) { map.setPaintProperty(id, 'line-color', g ? ['get', 'c'] : '#000'); map.setPaintProperty(id, 'line-width', g ? w + 11 : w + 3.5); map.setPaintProperty(id, 'line-blur', g ? 10 : 0); }
@@ -215,15 +230,21 @@ function plan(map, dur, pad) {
   const lat = (r.box[0][1] + r.box[1][1]) / 2, world = 40075.016 * Math.cos(lat * Math.PI / 180), zoomOf = v => Math.log2(world * w / (512 * v)), wide = world * w / (512 * 2 ** c.zoom);
   // The view is about 70 km wide. It is smaller for a short drive, and larger if the pin would move too fast.
   const base = clamp(wide * .4, 1.5, 55), speed = r.km / dur, view = r.flow.map((f, i) => { return Math.max(speed * f / .22, base * 1.3); }), mid = Math.exp(view.reduce((a, v) => a + Math.log(v), 0) / view.length);
-  const zoom = blur(view.map(v => clamp(zoomOf(opt.steady ? mid : v) + opt.zoom, c.zoom, 16.5)), clamp(N * 2 / dur, 8, N / 14)), zmin = Math.min(...zoom), zmax = Math.max(...zoom);
+  const zoom = r.view ? r.view.map(v => clamp(zoomOf(v), c.zoom, 16.5)) : blur(view.map(v => clamp(zoomOf(opt.steady ? mid : v) + opt.zoom, c.zoom, 16.5)), clamp(N * 2 / dur, 8, N / 14)), zmin = Math.min(...zoom), zmax = Math.max(...zoom);
   // The centre follows a smoothed route, so small bends do not move the map. The pin must stay clear of the panels.
   const raw = Array.from({ length: N + 1 }, (_, i) => at(r.P, r.km * i / N)), span = world * w / (512 * 2 ** ((zmin + zmax) / 2)); let sig = clamp(span * .35 / r.km * N, 2, N / 10), lon, la;
-  for (let t = 0; t < 12; t++) { lon = blur(raw.map(q => q.lon), sig); la = blur(raw.map(q => q.lat), sig); const far = raw.some((q, i) => { const px = 512 * 2 ** zoom[i] / 360; return Math.abs(q.lon - lon[i]) * px > W * .24 || Math.abs(q.lat - la[i]) * px / Math.cos(lat * Math.PI / 180) > H * .13; }); if (!far || sig < 1.2) break; sig *= .75; }
+  if (r.view) { // each section has its own smoothing, so the pin stays near the centre at both zoom levels
+    const vary = (a, S) => a.map((_, i) => { const s = S[i]; let x = 0, n = 0; for (let j = Math.max(0, Math.ceil(i - 3 * s)); j <= Math.min(N, i + 3 * s); j++) { const g = Math.exp(-((j - i) ** 2) / (2 * s * s)); x += g * a[j]; n += g; } return x / n; });
+    let S = zoom.map(z => clamp(world * w / (512 * 2 ** z) * .35 / r.km * N, .6, N / 10));
+    for (let t = 0; t < 10; t++) { lon = vary(raw.map(q => q.lon), S); la = vary(raw.map(q => q.lat), S); const bad = raw.map((q, i) => { const px = 512 * 2 ** zoom[i] / 360; return Math.abs(q.lon - lon[i]) * px > W * .22 || Math.abs(q.lat - la[i]) * px / Math.cos(lat * Math.PI / 180) > H * .12; }); if (!bad.some(Boolean)) break;
+      const f = S.map((_, i) => { for (let j = Math.max(0, i - 12); j <= Math.min(N, i + 12); j++) if (bad[j]) return .7; return 1; }), g = blur(f, 4); S = S.map((s, i) => Math.max(.4, s * g[i])); }
+    sig = Math.max(2, S.reduce((a, b) => a + b) / (N + 1));
+  } else for (let t = 0; t < 12; t++) { lon = blur(raw.map(q => q.lon), sig); la = blur(raw.map(q => q.lat), sig); const far = raw.some((q, i) => { const px = 512 * 2 ** zoom[i] / 360; return Math.abs(q.lon - lon[i]) * px > W * .24 || Math.abs(q.lat - la[i]) * px / Math.cos(lat * Math.PI / 180) > H * .13; }); if (!far || sig < 1.2) break; sig *= .75; }
   const reach = Math.max(2, Math.round(sig * 2)); let prev = 0;
   let br = lon.map((_, i) => { const a = Math.max(0, i - reach), b = Math.min(N, i + reach); let t = Math.atan2((lon[b] - lon[a]) * Math.cos(la[i] * Math.PI / 180), la[b] - la[a]) * 180 / Math.PI; while (t - prev > 180) t -= 360; while (t - prev < -180) t += 360; return prev = t; });
   br = blur(br, sig * 3);
-  const k = tilted() ? 1 : 2, low = !tilted() && zmax - c.zoom < .9 ? c.zoom : zmin, L = opt.cam === 'whole' ? null : Math.min(17, Math.floor(low + k + .15)); lockTiles(map, L, k); setTerrain(map); $('threeD').hidden = !tilted();
-  return { L, k, dur, W, H, over: { lon: c.center.lng, lat: c.center.lat, zoom: c.zoom }, zoom, lon, la, br, pitch: 54 };
+  const k = tilted() ? 1 : 2, low = !tilted() && zmax - c.zoom < .9 ? c.zoom : zmin, level = z => [Math.min(17, Math.floor(z + k + .15)), 0], levels = opt.cam === 'whole' ? [] : [level(low)]; if (levels.length && r.view) { const n = level(zmax); if (n[0] > levels[0][0]) levels.push([n[0], zmax - .05]); } lockTiles(map, levels, k); setTerrain(map); $('threeD').hidden = !tilted();
+  return { levels, k, dur, W, H, over: { lon: c.center.lng, lat: c.center.lat, zoom: c.zoom }, zoom, lon, la, br, pitch: 54 };
 }
 function camera(c, q, mode, z = coda) { // z = seconds since the pin arrived
   const m = a => pickAt(a, q), t = pickAt(route.clock, q) * c.dur, out = q < 1 ? 0 : smooth(0, RISE() || 1, z - waitEnd()), mix = (a, b, x) => a + (b - a) * x;
@@ -290,7 +311,7 @@ function keyRow() {
 function rebuild() {
   makeRoute(); playing = false; p = 0; coda = Infinity; cams = null; const r = route;
   keyRow();
-  stats(); list(); placeList(); if (mapOK) { fill(map); frame(); } p = r ? 1 : 0; show(false);
+  stats(); list(); placeList(); zoneList(); if (mapOK) { fill(map); frame(); } p = r ? 1 : 0; show(false);
 }
 function frame() { if (!route) return; cams = plan(map, RUN(), PAD()); map.jumpTo({ center: [cams.over.lon, cams.over.lat], zoom: cams.over.zoom, pitch: 0, bearing: 0 }); }
 function stats() {
@@ -329,16 +350,17 @@ async function addFiles(files) {
   say([n && `${n} drive${n > 1 ? 's' : ''} added.`, straight && `Files with points only: ${straight}. The app joins the points with straight lines.`, same && `${same} already in the list.`, ...bad].filter(Boolean), bad.length);
 }
 function setZoom(z) {
+  if (route?.zones.length) { const near = p > 0 && p < 1 ? inZone(p * route.km) : true, up = z > opt.zoom ? -1 : 1; if (near) setWidth('near', opt.near + 2 * up); else setWidth('far', opt.far + 10 * up); return; }
   opt.zoom = clamp(Math.round(z * 2) / 2, -4, 4); keep(); $('zoom').value = opt.zoom; $('zoomval').textContent = opt.zoom > 0 ? `+${opt.zoom}` : opt.zoom || 'Standard'; if (!mapOK || !route) return;
   if (opt.cam === 'whole') { opt.cam = 'above'; keep(); document.querySelectorAll('[name=cam]')[0].checked = true; } if (p <= 0 || p >= 1) p = .45; cams = plan(map, RUN(), PAD()); show(true); if (playing) loadAhead(cams, p);
 }
 function zoomBox() {
-  const f = mk('div', 'seg'), l = mk('label', 'rng'), i = mk('input'), o = mk('output', '', opt.zoom > 0 ? `+${opt.zoom}` : opt.zoom || 'Standard'); o.id = 'zoomval'; i.id = 'zoom'; i.type = 'range'; i.min = -4; i.max = 4; i.step = .5; i.value = opt.zoom; i.oninput = () => setZoom(+i.value);
+  const f = mk('div', 'seg'), l = mk('label', 'rng'), i = mk('input'), o = mk('output', '', opt.zoom > 0 ? `+${opt.zoom}` : opt.zoom || 'Standard'); f.id = 'zoombox'; o.id = 'zoomval'; i.id = 'zoom'; i.type = 'range'; i.min = -4; i.max = 4; i.step = .5; i.value = opt.zoom; i.oninput = () => setZoom(+i.value);
   const t = mk('span', '', 'Zoom: wider to closer'); t.style.fontWeight = 600; l.append(t, o, i); f.append(l); return f;
 }
 $('zoomOut').onclick = () => setZoom(opt.zoom - .5); $('zoomIn').onclick = () => setZoom(opt.zoom + .5);
 function options() {
-  const seg = (key, legend, items) => { const f = mk('fieldset', 'seg'), d = mk('div'); f.append(mk('legend', '', legend), d); for (const [v, t] of items) { const l = mk('label'), i = mk('input'); i.type = 'radio'; i.name = key; i.checked = String(opt[key]) === String(v); i.onchange = () => { opt[key] = v; keep(); if (key === 'look') { const L = LOOKS[v]; Object.assign(opt, { glow: L.glow, dark: L.dark, width: L.width }); keep(); stylePanel(); } if (key === 'line') return rebuild(); if (mapOK) { if (key === 'look') setLook(map); if (route && (key === 'dur' || key === 'cam' || key === 'steady')) { cams = plan(map, RUN(), PAD()); if (p > 0 && p < 1) show(true); } } }; l.append(i, mk('span', '', t)); d.append(l); } return f; };
+  const seg = (key, legend, items) => { const f = mk('fieldset', 'seg'), d = mk('div'); f.append(mk('legend', '', legend), d); for (const [v, t] of items) { const l = mk('label'), i = mk('input'); i.type = 'radio'; i.name = key; i.checked = String(opt[key]) === String(v); i.onchange = () => { opt[key] = v; keep(); if (key === 'look') { const L = LOOKS[v]; Object.assign(opt, { glow: L.glow, dark: L.dark, width: L.width }); keep(); stylePanel(); } if (key === 'line') return rebuild(); if (mapOK) { if (key === 'look') setLook(map); if (route && (key === 'dur' || key === 'cam' || key === 'steady')) { cams = plan(map, RUN(), PAD()); if (p > 0 && p < 1) show(true); } } if (key === 'dur') zoneList(); }; l.append(i, mk('span', '', t)); d.append(l); } return f; };
   $('opts').append(seg('cam', 'Camera', Object.entries(CAMS)), zoomBox(), seg('look', 'Look', Object.entries(LOOKS).map(([k, v]) => [k, v.label])), seg('line', 'Line colour', [['surface', 'One colour'], ['speed', 'Speed']]), seg('dur', 'Length', [['auto', 'Automatic'], [15, '15 s'], [30, '30 s'], [60, '60 s'], [90, '90 s'], [120, '120 s']]), seg('quality', 'Quality', [['full', 'Full, 1080p'], ['quick', 'Quick, 720p']]), seg('shape', 'Shape', Object.entries(SHAPES).map(([k, v]) => [k, v[0]])));
 }
 const smallFonts = () => { const [a, b] = SMALLS[opt.small] || SMALLS.tech; return [`500 30px "${a}"`, `600 30px "${b}"`, '400 20px Saira']; };
@@ -362,12 +384,12 @@ function stylePanel() {
   const ln = fs('Line and map', 'stack1'); range(ln, 'width', 'Line thickness', 1, 8, .5, ''); range(ln, 'glow', 'Line glow', 0, 100, 5, '%'); range(ln, 'dark', 'Map darkness', 0, 90, 5, '%');
   const sh = fs('Show on the map and in videos'); for (const k in SHOWS) sh.append(pill('checkbox', 'show-' + k, SHOWS[k], shows(k), on => { opt.hide = opt.hide.filter(x => x !== k); if (!on) opt.hide.push(k); restyle(); })[0]);
 }
-function openStyle(on) { if (on && form) closePlace(); $('sheet').hidden = !on; $('styleBtn').setAttribute('aria-expanded', on); if (on) { scrollTo(0, 0); playing = false; if (route && (p <= 0 || p >= 1)) p = .45; show(true); $('styleClose').focus({ preventScroll: true }); } else $('styleBtn').focus({ preventScroll: true }); }
+function openStyle(on) { if (on && form) closePlace(); if (on && zf) closeZone(); $('sheet').hidden = !on; $('styleBtn').setAttribute('aria-expanded', on); if (on) { scrollTo(0, 0); playing = false; if (route && (p <= 0 || p >= 1)) p = .45; show(true); $('styleClose').focus({ preventScroll: true }); } else $('styleBtn').focus({ preventScroll: true }); }
 $('styleBtn').onclick = () => openStyle($('sheet').hidden); $('styleClose').onclick = () => openStyle(false);
 $('styleReset').onclick = () => { const L = LOOKS[opt.look]; Object.assign(opt, STYLE, { hide: [], glow: L.glow, dark: L.dark, width: L.width }); stylePanel(); restyle(true); };
 // ---------- places ----------
 function redo(at) { // rebuild the call-outs and stay at the same point
-  const keepKm = at ?? (route ? p * route.km : 0); makeRoute(); cams = null; placeList(); if (!route) return; if (mapOK) { fill(map); cams = plan(map, RUN(), PAD()); } p = clamp(keepKm / route.km, 0, 1); coda = Infinity; show(true);
+  const keepKm = at ?? (route ? p * route.km : 0); makeRoute(); cams = null; placeList(); zoneList(); if (!route) return; if (mapOK) { fill(map); cams = plan(map, RUN(), PAD()); } p = clamp(keepKm / route.km, 0, 1); coda = Infinity; show(true);
 }
 const kmText = c => { const h = at(route.P, c.km), d = heads({ ...h }); return [`km ${fKm(c.km)}`, h.t ? `${fDate(h.t).slice(0, -5)}, ${fTime(h.t)}` : ''].filter(Boolean).join(', '); };
 function goTo(c) { scrollTo(0, 0); playing = false; p = clamp((c.km + route.km / 900) / route.km, 0, .999); show(true); }
@@ -380,7 +402,7 @@ function placeList() {
 function anchor(o, km) { for (const id in route.starts) { const [k, len] = route.starts[id]; if (km >= k - 1e-6 && km <= k + len + 1e-6) { o.drive = id; o.at = km - k; } } return o; } // stays with its drive when other drives change
 let form = null, spot = null;
 function openPlace(c, km) {
-  if (!route) return; if (!$('sheet').hidden) openStyle(false); playing = false; form = { from: c || null, own: c?.own || null, kind: c?.kind || null, km: c?.km ?? null, lon: c?.lon, lat: c?.lat };
+  if (!route) return; if (zf) closeZone(); if (!$('sheet').hidden) openStyle(false); playing = false; form = { from: c || null, own: c?.own || null, kind: c?.kind || null, km: c?.km ?? null, lon: c?.lon, lat: c?.lat };
   $('plname').value = c?.name || ''; $('plsub').value = c?.sub || ''; $('pltitle').textContent = c ? 'Edit place' : 'Add place'; $('pldel').hidden = !form.own; $('pldel').textContent = 'Delete'; $('plsay').textContent = '';
   $('plform').hidden = false; document.body.classList.add('placing'); scrollTo(0, 0); kinds();
   if (c) { goTo(c); locatePlace(c.km, passes(c, route)); } else if (km != null) { show(false); setPlace(km); } else if (p > 0 && p < 1) { show(true); setPlace(p * route.km); } else { show(false); locatePlace(null); }
@@ -403,9 +425,45 @@ function locatePlace(km, ps = []) {
   if (mapOK) { if (!spot) { spot = new maplibregl.Marker({ element: mk('div', 'spot'), draggable: true, anchor: 'bottom' }); spot.on('dragend', () => { const z = spot.getLngLat(); setPlace(onTrail(z.lng, z.lat, form.km).km); }); } spot.setLngLat([form.lon, form.lat]).addTo(map); }
 }
 function tapTrail(e) {
-  if (!route) return; const { km } = onTrail(e.lngLat.lng, e.lngLat.lat, form?.km ?? (p > 0 && p < 1 ? p * route.km : null)), h = at(route.P, km), a = map.project([h.lon, h.lat]);
+  if (!route) return; if (zf) return tapZone(e); const { km } = onTrail(e.lngLat.lng, e.lngLat.lat, form?.km ?? (p > 0 && p < 1 ? p * route.km : null)), h = at(route.P, km), a = map.project([h.lon, h.lat]);
   if (form) setPlace(km); else if (Math.hypot(a.x - e.point.x, a.y - e.point.y) < 28) openPlace(null, km);
 }
+// ---------- explore sections ----------
+const LIMIT = { near: [3, 40, 1], far: [40, 200, 5] };
+function setWidth(k, v) { // show the change at a point where it applies
+  const [a, b, s] = LIMIT[k]; opt[k] = clamp(Math.round(v / s) * s, a, b); keep(); zoneList(); if (!mapOK || !route?.zones.length) return; if (opt.cam === 'whole') { opt.cam = 'above'; keep(); document.querySelectorAll('[name=cam]')[0].checked = true; }
+  cams = plan(map, RUN(), PAD()); const ok = q => k === 'near' ? route.view[q] < opt.near * 1.02 : route.view[q] > opt.far * .98, now = Math.round(p * N);
+  if (p <= 0 || p >= 1 || !ok(now)) { const all = Array.from({ length: N - 1 }, (_, i) => i + 1).filter(ok); if (all.length) p = all[all.length >> 1] / N; } coda = Infinity; show(true); if (playing) loadAhead(cams, p);
+}
+const spanText = z => { const A = at(route.P, z.a), B = at(route.P, z.b); return [`km ${fKm(z.a)} to ${fKm(z.b)}`, A.t && B.t ? `${fDate(A.t).slice(0, -5)}, ${fTime(A.t)} to ${fTime(B.t)}` : ''].filter(Boolean).join(' · '); };
+function zoneList() {
+  const box = $('zones'), on = !!route?.zones.length; box.replaceChildren(); $('widths').hidden = !on; $('zoombox').hidden = on; if (!route) return;
+  route.zones.forEach((z, i) => { const li = mk('li'), n = mk('button', 'n', `Explore ${i + 1}`), e = mk('button', 'ed', 'Edit'); n.append(mk('span', '', spanText(z))); n.title = 'Show on the map'; n.onclick = () => goTo({ km: (z.a + z.b) / 2 }); e.setAttribute('aria-label', `Edit Explore ${i + 1}`); e.onclick = () => openZone(z); li.append(n, e); box.append(li); });
+  for (const k in LIMIT) { $(k).value = opt[k]; $(k + 'val').textContent = `${opt[k]} km wide`; }
+  const fast = on && screens() / RUN() > .3; $('zonehint').textContent = !on ? 'Mark the parts you want to show close and slow. The app then shows the rest wide and fast.' : fast ? `The pin moves fast at this length. For a slower pin, set Length to Automatic (${autoDur()} s).` : 'The rest of the route is Cruise: wide and fast.';
+}
+let zf = null; // the section form
+function openZone(z) {
+  if (!route) return; if (form) closePlace(); if (!$('sheet').hidden) openStyle(false); playing = false; zf = { own: z?.own || null, a: z?.a ?? null, b: z?.b ?? null, side: 'a', pins: {} };
+  $('ztitle').textContent = 'Explore section'; $('zdel').hidden = !z; $('zdel').textContent = 'Delete'; $('zform').hidden = false; document.body.classList.add('placing'); scrollTo(0, 0); p = 1; coda = Infinity; show(false); if (mapOK) frame(); drawZone();
+}
+function closeZone() { if (!zf) return; for (const k in zf.pins) zf.pins[k].remove(); zf = null; $('zform').hidden = true; document.body.classList.remove('placing'); if (mapOK) map.getSource('zone').setData(fc([])); $('addzone').focus({ preventScroll: true }); }
+function drawZone(ps = []) {
+  const { a, b, side } = zf, both = a != null && b != null; $('zsave').disabled = !both || a === b;
+  for (const [k, id, t] of [['a', 'zstart', 'Start'], ['b', 'zend', 'End']]) { const e = $(id); e.className = side === k ? 'on' : ''; e.setAttribute('aria-pressed', side === k); e.replaceChildren(t, mk('small', '', zf[k] == null ? 'Not chosen' : kmText({ km: zf[k] }))); }
+  $('zsay').textContent = both ? 'Tap Save. To move a point, choose Start or End, then tap the trail.' : side === 'a' ? 'Tap the trail where the section starts.' : 'Tap the trail where the section ends.'; $('zpass').replaceChildren();
+  if (ps.length > 1) { $('zpass').append('You passed here more than once. Use: '); const now = ps.reduce((x, y) => Math.abs(y.km - zf[side]) < Math.abs(x.km - zf[side]) ? y : x); for (const q of ps.slice(0, 5)) { const e = mk('button', q === now ? 'on' : '', kmText(q)); e.type = 'button'; e.onclick = () => { zf[side] = q.km; drawZone(ps); }; $('zpass').append(e); } }
+  if (!mapOK) return; for (const k of ['a', 'b']) if (zf[k] != null) { const h = at(route.P, zf[k]), m = zf.pins[k] ||= new maplibregl.Marker({ element: mk('div', 'zpin', k === 'a' ? 'Start' : 'End'), anchor: 'bottom' }); m.setLngLat([h.lon, h.lat]).addTo(map); }
+  let c = []; if (both) { const [x, y] = [Math.min(a, b), Math.max(a, b)], A = at(route.P, x), B = at(route.P, y); c = [[A.lon, A.lat], ...route.P.filter(q => q.km > x && q.km < y).map(q => [q.lon, q.lat]), [B.lon, B.lat]]; } map.getSource('zone').setData(fc(c.length ? [line(c)] : []));
+}
+function tapZone(e) {
+  const k = zf.side, { km, ps } = onTrail(e.lngLat.lng, e.lngLat.lat, zf[k]), later = k === 'b' && zf.b == null && zf.a != null ? ps.find(q => q.km > zf.a) : null; zf[k] = later ? onTrail(e.lngLat.lng, e.lngLat.lat, later.km).km : km;
+  if (k === 'a' && zf.b == null && ps.length < 2) { zf.side = 'b'; drawZone(); } else drawZone(ps);
+}
+$('addzone').onclick = () => openZone(); $('zclose').onclick = closeZone; $('zstart').onclick = () => { zf.side = 'a'; drawZone(); }; $('zend').onclick = () => { zf.side = 'b'; drawZone(); };
+for (const k in LIMIT) $(k).oninput = e => setWidth(k, +e.target.value);
+$('zform').onsubmit = e => { e.preventDefault(); const [a, b] = [Math.min(zf.a, zf.b), Math.max(zf.a, zf.b)], z = { id: zf.own?.id || Date.now() + '', a: anchor({}, a), b: anchor({}, b) }; zones = zf.own ? zones.map(x => x.id === z.id ? z : x) : [...zones, z]; keepZones(); closeZone(); redo(a); };
+$('zdel').onclick = () => { if ($('zdel').textContent === 'Delete') { $('zdel').textContent = 'Tap again to delete'; return; } zones = zones.filter(x => x.id !== zf.own.id); keepZones(); closeZone(); redo(); };
 $('addplace').onclick = () => openPlace(); $('pinBtn').onclick = () => { if (form) closePlace(); else openPlace(); };
 $('plclose').onclick = closePlace; $('plname').oninput = () => { if (!form.kind) kinds(); };
 $('plform').onsubmit = e => {
@@ -420,7 +478,7 @@ function tick(t) { if (!playing) return; const dt = Math.min(.1, (t - last) / 10
   if (p < 1) { p = qAt(Math.min(1, pickAt(route.clock, p) + dt / RUN())); coda = p < 1 ? Infinity : 0; } else coda += dt;
   if (p >= 1 && coda >= waitEnd() + RISE()) { coda = Infinity; playing = false; }
   show(true); if (playing) requestAnimationFrame(tick); }
-$('play').onclick = () => { if (!route) return; if (form) closePlace(); if (!playing) { if (p >= 1 && coda === Infinity) p = 0; playing = true; if (cams) loadAhead(cams, p); last = performance.now(); requestAnimationFrame(tick); } else playing = false; show(playing); };
+$('play').onclick = () => { if (!route) return; if (form) closePlace(); if (zf) closeZone(); if (!playing) { if (p >= 1 && coda === Infinity) p = 0; playing = true; if (cams) loadAhead(cams, p); last = performance.now(); requestAnimationFrame(tick); } else playing = false; show(playing); };
 const seek = e => { const b = $('chart').getBoundingClientRect(); p = clamp((e.clientX - b.left) / b.width, 0, 1); coda = Infinity; show(true); };
 $('chart').onpointerdown = e => { if (!route) return; playing = false; $('chart').setPointerCapture(e.pointerId); seek(e); }; $('chart').onpointermove = e => { if ($('chart').hasPointerCapture(e.pointerId)) seek(e); };
 $('chart').onkeydown = e => { const s = { ArrowRight: .01, ArrowUp: .01, ArrowLeft: -.01, ArrowDown: -.01 }[e.key]; if (s) { e.preventDefault(); playing = false; p = clamp(p + s, 0, 1); coda = Infinity; show(true); } };

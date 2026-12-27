@@ -74,6 +74,9 @@ progress{width:100%;max-width:420px;height:8px;accent-color:var(--sun)}
 .psheet .body{overflow:auto;padding:14px 16px calc(28px + env(safe-area-inset-bottom))}.psheet label[for],.lb{display:block;font-weight:600;margin:14px 0 6px}.psheet label[for]:first-child{margin-top:0}
 .psheet input[id]{width:100%;min-height:44px;border:1px solid #9db0a7;border-radius:8px;padding:0 12px;background:#fff}#plsave:disabled{opacity:.4}
 #plwhere{margin:0 0 8px}#plsay{margin:8px 0;color:#8c1d18}#plpass{font-size:15px}#plpass button{margin:6px 6px 8px 0}#plpass .on{background:var(--green);color:#fff}
+#zsay{margin:0 0 12px;font-weight:600}#zends{display:grid;grid-template-columns:1fr 1fr;gap:8px}#zends button{padding:8px 12px;text-align:left;line-height:1.3;border:2px solid transparent}#zends small{display:block;font-weight:400;font-size:14px;color:var(--mute)}#zends .on{border-color:var(--green)}#zpass{font-size:15px;margin-top:12px}#zpass button{margin:6px 6px 0 0}#zpass .on{background:var(--green);color:#fff}#zdel{color:#b3261e;margin-top:14px}#zsave:disabled{opacity:.4}
+.zpin{background:var(--sun);color:var(--ink);font:600 13px/1 Saira,sans-serif;padding:5px 7px;border-radius:6px}#widths{margin:14px 0 0}#widths label{margin-bottom:6px}#widths .rng span{font-weight:600}
+#zones{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}#zones:empty{border:0}#zones li{display:grid;grid-template-columns:1fr auto;align-items:center;border-bottom:1px solid var(--line);padding:6px 0}#zones .n{background:none;text-align:left;padding:4px;line-height:1.3}#zones .n span{display:block;font-weight:400;font-size:14px;color:var(--mute)}
 #plkinds span{display:flex;align-items:center;gap:6px;padding:0 12px 0 8px}#plkinds canvas{width:24px;height:24px}#pldel{color:#b3261e;margin-top:6px}
 .spot{width:26px;height:26px;cursor:grab}.spot::before{content:"";position:absolute;inset:0;background:var(--sun);border:3px solid #10231c;border-radius:50% 50% 50% 0;transform:rotate(-45deg)}
 #places{list-style:none;margin:0;padding:0;border-top:1px solid var(--line)}#places:empty{border:0}#places li{display:grid;grid-template-columns:44px 1fr auto;align-items:center;border-bottom:1px solid var(--line);padding:6px 0}#places input{width:22px;height:22px;accent-color:var(--green);margin:11px}
@@ -94,6 +97,10 @@ progress{width:100%;max-width:420px;height:8px;accent-color:var(--sun)}
   <ul id="list"></ul><p class="hint" id="drivehint"></p></section>
  <section><div class="row"><h2>Places</h2><button class="go" id="addplace">Add place</button></div>
   <ul id="places"></ul><p class="hint" id="placehint"></p></section>
+ <section><div class="row"><h2>Explore sections</h2><button class="go" id="addzone">Add section</button></div>
+  <ul id="zones"></ul>
+  <div id="widths" class="seg" hidden><label class="rng" for="near"><span>Explore view</span><output id="nearval"></output><input id="near" type="range" min="3" max="40" step="1"></label><label class="rng" for="far"><span>Cruise view</span><output id="farval"></output><input id="far" type="range" min="40" max="200" step="5"></label></div>
+  <p class="hint" id="zonehint"></p></section>
  <section><h2>Figures</h2><dl id="stats"></dl></section>
  <section><h2 style="margin-bottom:14px">Reel</h2><div style="margin-bottom:16px"><label for="title" style="display:block;font-weight:600;margin-bottom:6px">Title</label><input id="title" maxlength="40"></div><div style="margin-bottom:16px"><label for="under" style="display:block;font-weight:600;margin-bottom:6px">Text below the title</label><input id="under" maxlength="60"></div><div id="opts"></div>
   <button class="go wide" id="make">Make the video</button>
@@ -104,10 +111,12 @@ progress{width:100%;max-width:420px;height:8px;accent-color:var(--sun)}
  <label for="plsub">Short description (optional)</label><input id="plsub" maxlength="50">
  <span class="lb">Location</span><p id="plwhere" role="status"></p><div id="plpass"></div>
  <span class="lb">Icon</span><div class="seg"><div id="plkinds"></div></div><p id="plsay" role="status"></p><button type="button" id="pldel">Delete</button></div></form>
+<form id="zform" class="psheet" aria-label="Explore section" hidden><div class="row"><h2 id="ztitle">Add Explore section</h2><div><button type="button" id="zclose">Cancel</button><button class="go" id="zsave">Save</button></div></div>
+ <div class="body"><p id="zsay" role="status"></p><div id="zends"><button type="button" id="zstart"></button><button type="button" id="zend"></button></div><div id="zpass"></div><button type="button" id="zdel">Delete</button></div></form>
 <div id="sheet" role="region" aria-label="Style" hidden><div class="row"><h2>Style</h2><div><button id="styleReset">Reset</button><button id="styleClose" class="go">Done</button></div></div><div id="styles"></div></div>
 <div id="export" role="dialog" aria-modal="true" aria-label="Make the video" hidden><div class="view" id="view"></div>
  <div><p id="xmsg" role="status" style="margin:0 0 8px"></p><progress id="xbar" max="1" value="0"></progress>
  <div class="btns" style="margin-top:12px"><button class="sun" id="share" hidden>Save or share</button><button id="xclose">Cancel</button></div></div></div>
 <script src="vendor/maplibre-gl.js"></script><script src="vendor/mp4-muxer.js"></script>
-<script src="countries.js"></script><script src="track.js?v=4"></script><script src="app.js?v=18"></script>
+<script src="countries.js"></script><script src="track.js?v=4"></script><script src="app.js?v=19"></script>
 </body></html>
