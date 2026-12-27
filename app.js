@@ -25,7 +25,7 @@ const DUR = () => { if (opt.dur !== 'auto') return +opt.dur; if (route.zones.len
 const saved = read(); if (!(saved.v >= 3)) for (const k of ['cam', 'look', 'line', ...Object.keys(STYLE)]) delete saved[k]; // version 3 starts everyone on the new style
 if (saved.v < 4) for (const k of ['cam', 'dur', 'steady', 'zoom']) delete saved[k]; // version 4 starts everyone on the flat, slow camera
 if (!(saved.v >= 5)) for (const k of ['line', 'sand']) delete saved[k]; // version 5: one blue route
-const opt = Object.assign({ title: 'Saudi Odyssey', under: '', cam: 'above', look: 'dusk', shape: 'reel', dur: 'auto', near: 15, far: 70, d3: true, line: 'surface', quality: 'full', zoom: 0, steady: false }, STYLE, saved, { v: 5 }); if (!Array.isArray(opt.hide)) opt.hide = [];
+const opt = Object.assign({ title: 'Saudi Odyssey', under: '', cam: 'above', look: 'dusk', shape: 'reel', dur: 'auto', near: 6, far: 60, d3: true, line: 'surface', quality: 'full', zoom: 0, steady: false }, STYLE, saved, { v: 5 }); if (!Array.isArray(opt.hide)) opt.hide = [];
 if (!LOOKS[opt.look]) opt.look = 'dusk'; ROAD = opt.road; SAND = opt.sand;
 function read() { try { return JSON.parse(localStorage.odyssey || '{}'); } catch { return {}; } }
 function keep() { try { localStorage.odyssey = JSON.stringify(opt); } catch {} }
