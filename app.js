@@ -15,7 +15,7 @@ const LAYOUTS = { a: 'Expedition', b: 'Clean', c: 'Bold' };
 // Small text: [labels, descriptions]
 const SMALLS = { tech: ['Share Tech Mono', 'Montserrat'], clean: ['Saira', 'Saira'], round: ['Montserrat', 'Montserrat'] }, SMALL_LABELS = { tech: 'Technical', clean: 'Clean', round: 'Round' };
 const SHOWS = { km: 'Distance', ele: 'Height', places: 'Place names' };
-const STYLE = { layout: 'a', small: 'tech', font: 'bebas', size: 100, text: '#f6f2e8', road: '#f2ac3c', sand: '#35c5f0', glow: 60, dark: 55, width: 2.8, hide: [] };
+const STYLE = { layout: 'a', small: 'tech', font: 'bebas', size: 100, text: '#f6f2e8', road: '#f2ac3c', sand: '#35c5f0', explore: '#ffb02e', glow: 60, dark: 55, width: 2.8, hide: [] };
 let ROAD, SAND; const shows = k => !opt.hide.includes(k), fontOf = () => FONTS[opt.font] || FONTS.bebas;
 const SHAPES = { reel: ['Reel 9:16', 1080, 1920], square: ['Square 1:1', 1080, 1080], wide: ['Wide 16:9', 1920, 1080] };
 const CAMS = { above: 'Flat map', whole: 'Whole route', flight: 'Tilted flight', follow: 'Low behind' };
@@ -94,8 +94,11 @@ const dayOf = t => Math.floor((t + 108e5) / 864e5); // Saudi calendar day
 let zones = []; try { zones = JSON.parse(localStorage.odysseyZones || '[]'); } catch {}
 const keepZones = () => { try { localStorage.odysseyZones = JSON.stringify(zones); } catch {} };
 const inZone = km => route.zones.some(z => km >= z.a && km <= z.b);
-function screens() { let n = 0, done = 0; for (const z of route.zones) { const a = Math.max(done, z.a); if (z.b > a) { n += z.b - a; done = z.b; } } return n / opt.near + (route.km - n) / opt.far; } // the route measured in screen widths
-const autoDur = () => Math.round(clamp(8 + screens() / .2 + route.cards.length * 1.6, 20, 120));
+// the route measured in screen widths
+function screens() { let n = 0, done = 0; for (const z of route.zones) { const a = Math.max(done, z.a); if (z.b > a) { n += z.b - a; done = z.b; } } return n / opt.near + (route.km - n) / opt.far; }
+function cruiseKm() { let n = 0, done = 0; for (const z of route.zones) { const a = Math.max(done, z.a); if (z.b > a) { n += z.b - a; done = z.b; } } return route.km - n; }
+const FAST = 1.25; // Cruise moves this much faster than the same number of screens in Explore
+const autoDur = () => { const all = screens(), near = route.zones.length ? all - cruiseKm() / opt.far : all, T = clamp(8 + all / .2 + route.cards.length * 1.6, 20, 120), D = Math.max(0, T - RISE() - route.cards.length * 1.5); return Math.round(T - D * (1 - near / all) * (1 - 1 / FAST)); };
 function pace(dur) { // width of the view in km at each point; it changes over 2 seconds, outside the Explore section
   const r = route, near = Math.log(opt.near), far = Math.log(opt.far), z = r.zones.map(z => [z.a, z.b].map(k => k / r.km)); let v = Array.from({ length: N + 1 }, (_, i) => inZone(r.km * i / N) ? opt.near : opt.far);
   for (let n = 0; n < 8; n++) { const t = [0]; for (let i = 1; i <= N; i++) t[i] = t[i - 1] + (1 / v[i] + 1 / v[i - 1]) / 2; const k = dur / t[N], T = t.map(x => x * k), e = z.map(z => z.map(q => pickAt(T, q)));
@@ -115,11 +118,15 @@ function makeRoute() {
   on.forEach(cleanHeight); const { P, km } = join(on), timed = on.every(d => d.timed), hasEle = on.every(d => d.hasEle);
   const vs = P.map(q => q.v || 0).sort((a, b) => a - b), vmax = timed ? Math.max(10, Math.ceil(vs[Math.floor(vs.length * .95)] / 10) * 10) : 0;
   const bySpeed = opt.line === 'speed' && timed, bin = i => !bySpeed ? 0 : Math.round(clamp((P[i].v || 0) / vmax, 0, 1) * 7);
+  const starts = {}; { let k = 0; for (const d of on) { starts[d.id] = [k, d.km]; k += d.km; } }
+  const place = e => { const s = starts[e.drive]; return s ? s[0] + clamp(e.at, 0, s[1]) : null; }, cuts = zones.map(z => ({ a: place(z.a), b: place(z.b), own: z })).filter(z => z.a != null && z.b != null && z.b > z.a).sort((x, y) => x.a - y.a);
+  for (const z of cuts) for (const k of [z.a, z.b]) { const { i, ...q } = at(P, k); if (P[i].km < k - 1e-6 && P[i + 1] && !P[i + 1].brk && P[i + 1].km > k + 1e-6) P.splice(i + 1, 0, { ...q, km: k, brk: false }); } // exact ends of each section
+  const seen = (a, b) => cuts.some(z => (a + b) / 2 > z.a && (a + b) / 2 < z.b), close = i => i > 0 && seen(P[i - 1].km, P[i].km);
   const feats = [], maxLen = Math.max(4, P.length / 120); let s = 0;
   for (let i = 1; i < P.length; i++) {
     const end = i === P.length - 1, stop = end || P[i + 1].brk;
     if (P[i].brk) { s = i; continue; }
-    if (stop || bin(i + 1) !== bin(i) || i - s >= maxLen) { feats.push({ s, e: i, c: bySpeed ? colour(bin(s) / 7) : SAND }); s = i; }
+    if (stop || bin(i + 1) !== bin(i) || (!bySpeed && close(i + 1) !== close(i)) || i - s >= maxLen) { feats.push({ s, e: i, c: bySpeed ? colour(bin(s) / 7) : close(i) ? opt.explore : SAND }); s = i; }
   }
   const lines = []; let cur = [];
   P.forEach(q => { if (q.brk) { lines.push(cur); cur = []; } cur.push([q.lon, q.lat]); }); lines.push(cur);
@@ -132,15 +139,14 @@ function makeRoute() {
   let now = '', cand = '', since = 0; P.forEach(q => { const c = country(q); if (!c || c === now) { cand = ''; } else if (!now) now = c; else if (c !== cand) { cand = c; since = q.km; } else if (q.km - since > 10) { const z = at(P, since); cards.push({ km: since, name: 'Border crossing', sub: `${now} > ${c}`, kind: 'flag', lon: z.lon, lat: z.lat, border: c }); now = c; cand = ''; } q.c = now; });
   for (const b of cards.filter(c => c.border)) for (let i = locate(P, b.km); i < P.length && P[i].c !== b.border; i++) P[i].c = b.border;
   for (const c of cards) c.key = c.border ? 'border:' + c.sub : /^Night \d+$/.test(c.name) && c.kind === 'camp' && !c.sym ? `night:${c.lat.toFixed(2)},${c.lon.toFixed(2)}` : `file:${c.name}:${c.lat.toFixed(3)}`;
-  const every = cards.splice(0), starts = {}; { let k = 0; for (const d of on) { starts[d.id] = [k, d.km]; k += d.km; } }
+  const every = cards.splice(0);
   for (const o of own) { const s = starts[o.drive]; let k = s ? s[0] + clamp(o.at, 0, s[1]) : null; if (k == null) { const q = passes(o, { P, km })[0]; if (q && q.far <= 40) k = q.km; } if (k != null) every.push({ km: k, name: o.name, sub: o.sub || '', kind: o.kind, lon: o.lon, lat: o.lat, key: 'own:' + o.id, own: o }); }
   every.sort((a, b) => a.km - b.km); cards.push(...every.filter(c => !hidden.has(c.key)));
-  const place = e => { const s = starts[e.drive]; return s ? s[0] + clamp(e.at, 0, s[1]) : null; }, cuts = zones.map(z => ({ a: place(z.a), b: place(z.b), own: z })).filter(z => z.a != null && z.b != null && z.b > z.a).sort((x, y) => x.a - y.a);
   route = { zones: cuts, id: ++routes, every, starts, bySpeed, first, cards, loose, P, km, timed, hasEle, vmax, feats, on, lines: lines.filter(l => l.length > 1),
     box: [[Math.min(...lo), Math.min(...la)], [Math.max(...lo), Math.max(...la)]] }; timing(RUN());
 }
 function timing(dur) { // flow: relative speed along the route. clock: share of the time used at each point.
-  const r = route, soft = clamp(N * 2.5 / dur, N / 60, N / 12), view = r.view = r.zones.length ? pace(dur) : null, slow = view ? view.map(v => 1 / v) : blur(Array.from({ length: N + 1 }, () => 1), soft);
+  const r = route, soft = clamp(N * 2.5 / dur, N / 60, N / 12), view = r.view = r.zones.length ? pace(dur) : null, slow = view ? view.map(v => 1 / v / (1 + (FAST - 1) * clamp(Math.log(v / opt.near) / (Math.log(opt.far / opt.near) || 1), 0, 1))) : blur(Array.from({ length: N + 1 }, () => 1), soft);
   const sum = slow.reduce((a, b) => a + b), want = r.cards.reduce((a, c) => a + 1.5, 0), ease = Math.min(1, dur * .45 / (want || 1)), free = dur - want * ease; r.slow = slow; r.flow = slow.map(x => sum / (N + 1) / x * dur / free);
   const cost = slow.slice(); for (const c of r.cards) { const at = c.km / r.km * N, w = Array.from({ length: 13 }, (_, k) => Math.exp(-((k - 6) ** 2) / 10)), t = w.reduce((a, b) => a + b), k0 = clamp(Math.round(at) - 4, 0, N - 12); w.forEach((x, k) => cost[k0 + k] += x / t * 1.5 * ease / free * sum); }
   const c = [0]; for (let i = 1; i <= N; i++) c[i] = c[i - 1] + (cost[i] + cost[i - 1]) / 2; r.clock = c.map(x => x / c[N]);
@@ -297,7 +303,7 @@ function chart() {
   g.setTransform(D, 0, 0, D, 0, 0); g.clearRect(0, 0, W, H); if (!route) return; const r = route;
   if (r.prof?.W !== W) { r.prof = { W, q: Array.from({ length: Math.ceil(W / 3) }, (_, i) => at(r.P, r.km * i / (Math.ceil(W / 3) - 1))) }; }
   const Q = r.prof.q, x = p * W, es = Q.map(q => q.e), lo = Math.min(...es), hi = Math.max(...es, lo + 20);
-  if (r.timed || r.hasEle) Q.forEach((q, i) => { const px = i * W / (Q.length - 1), f = r.hasEle ? .15 + .85 * (q.e - lo) / (hi - lo) : clamp(q.v / r.vmax, .04, 1); g.globalAlpha = px <= x ? 1 : .35; g.fillStyle = r.bySpeed ? colour(q.v / r.vmax) : SAND; g.fillRect(px - 1, H - f * (H - 6), 2, f * (H - 6)); });
+  if (r.timed || r.hasEle) Q.forEach((q, i) => { const px = i * W / (Q.length - 1), f = r.hasEle ? .15 + .85 * (q.e - lo) / (hi - lo) : clamp(q.v / r.vmax, .04, 1); g.globalAlpha = px <= x ? 1 : .35; g.fillStyle = r.bySpeed ? colour(q.v / r.vmax) : inZone(q.km) ? opt.explore : SAND; g.fillRect(px - 1, H - f * (H - 6), 2, f * (H - 6)); });
   else { g.globalAlpha = .35; g.fillStyle = '#fff'; g.fillRect(0, H / 2 - 3, W, 6); g.globalAlpha = 1; g.fillStyle = ROAD; g.fillRect(0, H / 2 - 3, x, 6); }
   g.globalAlpha = 1; g.fillStyle = '#fff'; g.fillRect(clamp(x - 1.5, 0, W - 3), 0, 3, H);
 }
@@ -380,7 +386,7 @@ function stylePanel() {
   const sf = fs('Font for small text'); for (const k in SMALLS) { const [l, t] = pill('radio', 'small', SMALL_LABELS[k], opt.small === k, () => { opt.small = k; restyle(); }); t.style.fontFamily = `"${SMALLS[k][0]}"`; sf.append(l); }
   const range = (d, key, text, a, b, step, unit) => { const l = mk('label', 'rng'), i = mk('input'), o = mk('output', '', opt[key] + unit); i.type = 'range'; i.min = a; i.max = b; i.step = step; i.value = opt[key]; i.oninput = () => { opt[key] = +i.value; o.textContent = i.value + unit; restyle(); }; l.append(mk('span', '', text), o, i); d.append(l); };
   const sz = fs('Size', 'stack1'); range(sz, 'size', 'Text size', 70, 130, 5, '%');
-  const cs = fs('Colours'); for (const [k, t] of [['text', 'Text'], ['sand', 'Route line'], ['road', 'Labels and icons']]) { const l = mk('label', 'col'), i = mk('input'); i.type = 'color'; i.value = opt[k]; i.oninput = () => { opt[k] = i.value; restyle(k !== 'text'); }; l.append(i, t); cs.append(l); }
+  const cs = fs('Colours'); for (const [k, t] of [['text', 'Text'], ['sand', 'Route line'], ['explore', 'Explore sections'], ['road', 'Labels and icons']]) { const l = mk('label', 'col'), i = mk('input'); i.type = 'color'; i.value = opt[k]; i.oninput = () => { opt[k] = i.value; restyle(k !== 'text'); }; l.append(i, t); cs.append(l); }
   const ln = fs('Line and map', 'stack1'); range(ln, 'width', 'Line thickness', 1, 8, .5, ''); range(ln, 'glow', 'Line glow', 0, 100, 5, '%'); range(ln, 'dark', 'Map darkness', 0, 90, 5, '%');
   const sh = fs('Show on the map and in videos'); for (const k in SHOWS) sh.append(pill('checkbox', 'show-' + k, SHOWS[k], shows(k), on => { opt.hide = opt.hide.filter(x => x !== k); if (!on) opt.hide.push(k); restyle(); })[0]);
 }
