@@ -17,7 +17,7 @@ const SMALLS = { tech: ['Share Tech Mono', 'Montserrat'], clean: ['Saira', 'Sair
 const SHOWS = { km: 'Distance', ele: 'Height', places: 'Place names' };
 const STYLE = { layout: 'a', small: 'tech', font: 'bebas', size: 100, text: '#f6f2e8', road: '#f2ac3c', sand: '#35c5f0', explore: '#ffb02e', glow: 60, dark: 55, width: 2.8, hide: [] };
 let ROAD, SAND; const shows = k => !opt.hide.includes(k), fontOf = () => FONTS[opt.font] || FONTS.bebas;
-const SHAPES = { reel: ['Reel 9:16', 1080, 1920], square: ['Square 1:1', 1080, 1080], wide: ['Wide 16:9', 1920, 1080] };
+const SHAPES = { reel: ['Reel 9:16', 1080, 1920], square: ['Square 1:1', 1080, 1080], wide: ['Wide 16:9', 1920, 1080], side: ['Sidebar, 20% of 16:9', 768, 2160] }; // the sidebar is exactly 20% of a 3840 x 2160 frame
 const CAMS = { above: 'Flat map', whole: 'Whole route', flight: 'Tilted flight', follow: 'Low behind' };
 const tilted = () => opt.cam === 'flight' || opt.cam === 'follow';
 // Automatic length: about 40 km a second, with a pause at each place.
@@ -508,8 +508,8 @@ function layer(g, kind, key, x, y, w, h, paint) {
 const forgetLayers = () => { widths.clear(); layers.clear(); };
 // One drawing for the live map and the video, so that both look the same.
 function overlay(g, W, H, q, fade, live, z = coda) { // fade 0 = driving, 1 = the whole route
-  const r = route, tall = H > W, u = live ? clamp(W / 930, .42, .62) : Math.min(W, H) / 1080, m = (live ? 34 : 60) * u, v = opt.size / 100 * u, [ff, FW, fk] = fontOf(), F = `"${ff}","Arial Narrow",sans-serif`, [t1, t2] = SMALLS[opt.small] || SMALLS.tech, T1 = `"${t1}",Saira,sans-serif`, T2 = `"${t2}",Saira,sans-serif`, C = opt.text, dim = '#d8d1c2a8', layout = LAYOUTS[opt.layout] ? opt.layout : 'a';
-  const h = at(r.P, r.km * q), t = heads(h), top = live ? 50 * u : tall ? 250 * u : 84 * u, base = H - (live ? 40 * u : tall ? 400 * u : 80 * u), inner = W - 2 * m;
+  const r = route, tall = H > W, strip = !live && H > W * 2.2, u = live ? clamp(W / 930, .42, .62) : strip ? W / 560 : Math.min(W, H) / 1080, m = (live ? 34 : strip ? 26 : 60) * u, v = opt.size / 100 * u, [ff, FW, fk] = fontOf(), F = `"${ff}","Arial Narrow",sans-serif`, [t1, t2] = SMALLS[opt.small] || SMALLS.tech, T1 = `"${t1}",Saira,sans-serif`, T2 = `"${t2}",Saira,sans-serif`, C = opt.text, dim = '#d8d1c2a8', layout = !strip && LAYOUTS[opt.layout] ? opt.layout : 'a';
+  const h = at(r.P, r.km * q), t = heads(h), top = live ? 50 * u : strip ? 34 * u : tall ? 250 * u : 84 * u, base = H - (live ? 40 * u : strip ? 54 * u : tall ? 400 * u : 80 * u), inner = W - 2 * m;
   // side: 0 = left, 1 = right, 2 = centre
   const big = (s, x, y, size, w, c, side = 0) => { s = String(s).toUpperCase(); size *= fk; g.font = `${FW} ${size}px ${F}`; const k = g.measureText(s).width; if (k > w) g.font = `${FW} ${size * w / k}px ${F}`; g.textAlign = ['left', 'right', 'center'][side]; g.fillStyle = c; g.fillText(s, x, y); return Math.min(k, w); };
   const bigW = (s, size) => { g.font = `${FW} ${size * fk}px ${F}`; return g.measureText(String(s).toUpperCase()).width; };
@@ -536,10 +536,11 @@ function overlay(g, W, H, q, fade, live, z = coda) { // fade 0 = driving, 1 = th
   const soft = on => { g.shadowColor = on ? '#000c' : '#0000'; g.shadowBlur = on ? 10 * u : 0; };
 
   if (layout === 'a') { // ---- Expedition: small technical text, thin panel, corner marks
-    if (drive > 0) { g.globalAlpha = drive; const room = t.land ? inner - Math.min(inner * .42, bigW(t.land, 72 * v)) - 40 * v : inner; big(opt.title, m, top + 72 * v, 72 * v, room, C); if (t.when) small(t.when, m, top + 110 * v, 26 * v, dim, { gap: .06 });
+    if (strip) { big(opt.title, m, top + 72 * v, 84 * v, inner, C); let y = top + 122 * v; if (t.land) { big(t.land, m, y, 46 * v, inner, ROAD); y += 36 * v; } if (t.when) small(t.when, m, y, 24 * v, C, { gap: .06, w: inner }); }
+    if (drive > 0 && !strip) { g.globalAlpha = drive; const room = t.land ? inner - Math.min(inner * .42, bigW(t.land, 72 * v)) - 40 * v : inner; big(opt.title, m, top + 72 * v, 72 * v, room, C); if (t.when) small(t.when, m, top + 110 * v, 26 * v, dim, { gap: .06 });
       if (t.land) { small('Location', W - m, top, 25 * v, ROAD, { side: 1, gap: .2 }); big(t.land, W - m, top + 72 * v, 72 * v, inner * .42, C, 1); } }
-    if (fade > 0) { g.globalAlpha = fade; const room = t.land ? inner - Math.min(inner * .42, bigW(t.land, 72 * v)) - 40 * v : inner; big(opt.title, m, top + 72 * v, 72 * v, room, C); if (t.when) small(t.when, m, top + 110 * v, 26 * v, dim, { gap: .06 }); if (t.land) { small('Location', W - m, top, 25 * v, ROAD, { side: 1, gap: .2 }); big(t.land, W - m, top + 72 * v, 72 * v, inner * .42, C, 1); } }
-    if (ka) { g.globalAlpha = ka; const y = top + 160 * v, z = 102 * v, w = Math.min(inner - 150 * v, Math.max(bigW(k.name, 56 * v), sub ? wide(sub.toUpperCase(), 21 * v, .12, T2, 600) : 0)), all = z + w + 42 * v; g.fillStyle = '#14110bdc'; g.fillRect(m, y, all, z); g.globalAlpha = ka * .16; g.fillStyle = ROAD; g.fillRect(m, y, z, z); g.globalAlpha = ka; icon(g, k.kind, m + z / 2, y + z / 2, 23 * v, ROAD); ticks(m, y, all, z, ROAD + 'a0'); big(k.name, m + z + 20 * v, y + (sub ? 57 : 71) * v, 56 * v, w + 1, C); if (sub) small(sub, m + z + 20 * v, y + 85 * v, 21 * v, ROAD, { f: T2, wt: 600, gap: .12, w: w + 1 }); }
+    if (fade > 0 && !strip) { g.globalAlpha = fade; const room = t.land ? inner - Math.min(inner * .42, bigW(t.land, 72 * v)) - 40 * v : inner; big(opt.title, m, top + 72 * v, 72 * v, room, C); if (t.when) small(t.when, m, top + 110 * v, 26 * v, dim, { gap: .06 }); if (t.land) { small('Location', W - m, top, 25 * v, ROAD, { side: 1, gap: .2 }); big(t.land, W - m, top + 72 * v, 72 * v, inner * .42, C, 1); } }
+    if (ka) { g.globalAlpha = ka; const y = top + (strip ? 186 : 160) * v, z = 102 * v, w = Math.min(inner - 150 * v, Math.max(bigW(k.name, 56 * v), sub ? wide(sub.toUpperCase(), 21 * v, .12, T2, 600) : 0)), all = z + w + 42 * v; g.fillStyle = '#14110bdc'; g.fillRect(m, y, all, z); g.globalAlpha = ka * .16; g.fillStyle = ROAD; g.fillRect(m, y, z, z); g.globalAlpha = ka; icon(g, k.kind, m + z / 2, y + z / 2, 23 * v, ROAD); ticks(m, y, all, z, ROAD + 'a0'); big(k.name, m + z + 20 * v, y + (sub ? 57 : 71) * v, 56 * v, w + 1, C); if (sub) small(sub, m + z + 20 * v, y + 85 * v, 21 * v, ROAD, { f: T2, wt: 600, gap: .12, w: w + 1 }); }
     const pad = 22 * u, gh = 54 * u, ph = pad + gh + (n ? 88 * v + pad * .5 : pad), y = base - ph, gx = m + pad, gw = inner - 2 * pad; g.globalAlpha = 1; g.fillStyle = '#12100bc8'; g.fillRect(m, y, inner, ph); ticks(m, y, inner, ph, ROAD + 'a0'); profile(gx, y + pad, gw, gh, { dash: true }); g.globalAlpha = ca;
     cells.forEach(([val, label, blue], i) => { const end = n > 1 && i === n - 1, x = end ? gx + gw : gx + gw * i / Math.max(n - (n > 2 ? .45 : 0), 1), w = gw / n - 10 * u, side = end ? 1 : 0; small(label, x, y + pad + gh + 30 * v, 20 * v, blue ? SAND : ROAD, { side, gap: .13, w }); big(val, x, y + pad + gh + 79 * v, 54 * v, w, C, side); });
   } else if (layout === 'b') { // ---- Clean: no boxes, distance leads
@@ -558,7 +559,7 @@ function overlay(g, W, H, q, fade, live, z = coda) { // fade 0 = driving, 1 = th
     g.globalAlpha = 1; const gh = 104 * u; soft(false); profile(0, base - gh, W, gh, { line: true }); soft(true); g.globalAlpha = ca; const cw = inner / (n || 1), y = base - gh - 34 * u;
     cells.forEach(([val, label, blue], i) => { const x = m + cw * (i + .5); big(val, x, y, 84 * v, cw - 20 * u, C, 2); small(label, x, y - 76 * v, 22 * v, blue ? SAND : ROAD, { side: 2, gap: .12, w: cw - 20 * u }); if (i) { g.fillStyle = '#ffffff40'; g.fillRect(m + cw * i, y - 92 * v, 1.6 * u, 92 * v); } }); soft(false);
   }
-  g.globalAlpha = 1; g.font = `400 ${live ? 9.5 : 19 * u}px Saira,sans-serif`; g.textAlign = 'left'; g.fillStyle = '#ffffff80'; g.fillText(CREDIT, live ? 8 : 24 * u, H - (live ? 6 : 24 * u)); // bottom left corner of the frame
+  g.globalAlpha = 1; g.font = `400 ${live ? 9.5 : (strip ? 15 : 19) * u}px Saira,sans-serif`; g.textAlign = 'left'; g.fillStyle = '#ffffff80'; g.fillText(CREDIT, live ? 8 : 24 * u, H - (live ? 6 : 24 * u)); // bottom left corner of the frame
 }
 async function pick(W, H, fps) {
   if (!('VideoEncoder' in window)) return null;
@@ -585,7 +586,7 @@ async function makeVideo() {
     await Promise.all([`${fontOf()[1]} 80px "${fontOf()[0]}"`, ...smallFonts()].map(f => document.fonts.load(f))).catch(() => {}); forgetLayers();
     box = mk('div'); box.id = 'xmap'; const S = quick ? 5 / 3 : 2.5; box.style.width = W / S + 'px'; box.style.height = H / S + 'px'; document.body.append(box);
     m2 = newMap(box, { interactive: false, preserveDrawingBuffer: true, pixelRatio: S, maxCanvasSize: [4096, 4096] }); await ready(m2); setLook(m2); setTerrain(m2); fill(m2);
-    const c = plan(m2, RUN(), H > W ? { top: 210, bottom: 270, left: 44, right: 44 } : { top: 90, bottom: 90, left: 40, right: 40 });
+    const c = plan(m2, RUN(), H > W * 2.2 ? { top: 200, bottom: 160, left: 30, right: 30 } : H > W ? { top: 210, bottom: 270, left: 44, right: 44 } : { top: 90, bottom: 90, left: 40, right: 40 });
     loadAhead(c, 0, 10); draw(m2, 0, camera(c, 0, opt.cam, 0), 0); await settled(m2, 15000);
     let fail = null; const mux = new Mp4Muxer.Muxer({ target: new Mp4Muxer.ArrayBufferTarget(), video: { codec, width: W, height: H, frameRate: fps }, fastStart: 'in-memory' });
     enc = new VideoEncoder({ output: (a, b) => mux.addVideoChunk(a, b), error: e => fail = e }); enc.configure(conf);
