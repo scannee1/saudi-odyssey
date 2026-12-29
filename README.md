@@ -3,6 +3,7 @@
 A web app that draws GPX drives on satellite images, plays them back and makes videos.
 
 - `index.html` holds the page and styles.
+- `sidebar.html` is a copy of `index.html` that makes a map strip for the right 20% of a 16:9 video. Make page changes in both files.
 - `countries.js` holds simplified country borders from Natural Earth.
 - `track.js` reads GPX files and works out the figures.
 - `app.js` holds the map, camera, playback and video export.

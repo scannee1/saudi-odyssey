@@ -18,6 +18,8 @@ const SHOWS = { km: 'Distance', ele: 'Height', places: 'Place names' };
 const STYLE = { layout: 'a', small: 'tech', font: 'bebas', size: 100, text: '#f6f2e8', road: '#f2ac3c', sand: '#35c5f0', explore: '#ffb02e', glow: 60, dark: 55, width: 2.8, hide: [] };
 let ROAD, SAND; const shows = k => !opt.hide.includes(k), fontOf = () => FONTS[opt.font] || FONTS.bebas;
 const SHAPES = { reel: ['Reel 9:16', 1080, 1920], square: ['Square 1:1', 1080, 1080], wide: ['Wide 16:9', 1920, 1080], side: ['Sidebar, 20% of 16:9', 768, 2160] }; // the sidebar is exactly 20% of a 3840 x 2160 frame
+// sidebar.html sets window.SIDEBAR. It shares drives, places and sections with the main page, but keeps its own settings.
+const SIDE = !!window.SIDEBAR, KEY = SIDE ? 'odyssey-sidebar' : 'odyssey'; for (const k in SHAPES) if ((k === 'side') !== SIDE) delete SHAPES[k];
 const CAMS = { above: 'Flat map', whole: 'Whole route', flight: 'Tilted flight', follow: 'Low behind' };
 const tilted = () => opt.cam === 'flight' || opt.cam === 'follow';
 // Automatic length: about 40 km a second, with a pause at each place.
@@ -26,9 +28,10 @@ const saved = read(); if (!(saved.v >= 3)) for (const k of ['cam', 'look', 'line
 if (saved.v < 4) for (const k of ['cam', 'dur', 'steady', 'zoom']) delete saved[k]; // version 4 starts everyone on the flat, slow camera
 if (!(saved.v >= 5)) for (const k of ['line', 'sand']) delete saved[k]; // version 5: one blue route
 const opt = Object.assign({ title: 'Saudi Odyssey', under: '', cam: 'above', look: 'dusk', shape: 'reel', dur: 'auto', near: 6, far: 60, d3: true, line: 'surface', quality: 'full', zoom: 0, steady: false }, STYLE, saved, { v: 5 }); if (!Array.isArray(opt.hide)) opt.hide = [];
+if (!SHAPES[opt.shape]) opt.shape = Object.keys(SHAPES)[0];
 if (!LOOKS[opt.look]) opt.look = 'dusk'; ROAD = opt.road; SAND = opt.sand;
-function read() { try { return JSON.parse(localStorage.odyssey || '{}'); } catch { return {}; } }
-function keep() { try { localStorage.odyssey = JSON.stringify(opt); } catch {} }
+function read() { try { return JSON.parse(localStorage[KEY] || localStorage.odyssey || '{}'); } catch { return {}; } }
+function keep() { try { localStorage[KEY] = JSON.stringify(opt); } catch {} }
 
 // ---------- formats ----------
 const TZ = 'Asia/Riyadh';
@@ -576,7 +579,7 @@ async function shoot(m, q, z, cam) { // one finished map picture
 }
 const visible = () => document.hidden ? new Promise(ok => document.addEventListener('visibilitychange', function f() { if (!document.hidden) { document.removeEventListener('visibilitychange', f); ok(); } })) : null;
 async function makeVideo() {
-  if (!route || job) return; playing = false; show(false); const me = job = { stop: false }, quick = opt.quality === 'quick', [W, H] = (SHAPES[opt.shape] || SHAPES.reel).slice(1).map(x => quick ? x * 2 / 3 : x), fps = opt.testFps || (quick ? 24 : 30), say = t => $('xmsg').textContent = t;
+  if (!route || job) return; playing = false; show(false); const me = job = { stop: false }, quick = opt.quality === 'quick', [W, H] = SHAPES[opt.shape].slice(1).map(x => quick ? x * 2 / 3 : x), fps = opt.testFps || (quick ? 24 : 30), say = t => $('xmsg').textContent = t;
   $('export').hidden = false; $('share').hidden = true; $('xclose').textContent = 'Cancel'; $('xbar').hidden = false; $('xbar').value = 0; say('Loading the map…'); $('xclose').focus();
   const cv = mk('canvas'); cv.width = W; cv.height = H; $('view').replaceChildren(cv); const g = cv.getContext('2d', { alpha: false });
   let m2, enc, box, lock, url;
@@ -602,7 +605,7 @@ async function makeVideo() {
       if (i % 5 === 0) { $('xbar').value = i / total; const left = (performance.now() - t0) / (i + 1) * (total - i); say(i < 30 ? 'Making the video…' : `Making the video. About ${left > 9e4 ? Math.round(left / 6e4) + ' min' : Math.max(1, Math.round(left / 1000)) + ' s'} left.`); }
     }
     await enc.flush(); mux.finalize(); me.took = (performance.now() - t0) / 1000; if (me.stop) return;
-    const file = new File([mux.target.buffer], (opt.title.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'drive') + '.mp4', { type: 'video/mp4' }); url = URL.createObjectURL(file); me.url = url; me.file = file;
+    const file = new File([mux.target.buffer], (opt.title.replace(/[^\p{L}\p{N}]+/gu, '-').replace(/^-|-$/g, '') || 'drive') + (SIDE ? '-sidebar' : '') + '.mp4', { type: 'video/mp4' }); url = URL.createObjectURL(file); me.url = url; me.file = file;
     const v = mk('video'); v.src = url; v.controls = v.loop = v.muted = v.playsInline = true; $('view').replaceChildren(v); v.play().catch(() => {});
     $('xbar').hidden = true; say(`Ready in ${Math.round(me.took)} s. ${(file.size / 1e6).toFixed(0)} MB.`); $('share').hidden = false; $('xclose').textContent = 'Close'; $('share').focus();
     $('share').onclick = async () => { try { if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file] }); return; } } catch (e) { if (e.name === 'AbortError') return; } const a = mk('a'); a.href = url; a.download = file.name; a.click(); };
